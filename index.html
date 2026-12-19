@@ -57,6 +57,22 @@ h1 span{color:var(--ok)}
 .leg{position:absolute;left:12px;bottom:26px;z-index:1000;display:flex;gap:12px;font-size:12.5px;color:var(--mut);background:color-mix(in srgb,var(--bg) 88%,transparent);padding:4px 10px;border-radius:8px}
 .leg i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px;border:2px solid var(--ink)}
 .leg i.d{background:var(--ok);border-color:var(--bg);box-shadow:0 0 0 1px var(--ok)}.leg i.o{background:var(--bg)}.leg i.a{background:var(--line);border-color:var(--mut)}
+.tools{max-width:1240px;margin:0 auto;padding:0 16px 12px}
+.trow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.trow #q{flex:1 1 220px;margin:0}
+.fbtn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:15px;display:inline-flex;align-items:center;gap:8px}
+.fbtn.on{border-color:var(--ink)}
+.fbtn b{background:var(--ok);color:#fff;border-radius:10px;min-width:20px;height:20px;line-height:20px;font-size:12px;text-align:center;padding:0 5px}
+.fbtn b:empty{display:none}
+#fp{margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+#fp .fl{font-size:13px;color:var(--mut);margin:12px 0 6px}
+#fp .fl:first-child{margin-top:0}
+#fp .tabs{margin-bottom:0}
+#fp select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:15px}
+#fp label.ck{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:15px}
+#fp input[type=checkbox]{accent-color:var(--ok);width:18px;height:18px}
+.res{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:14px;color:var(--mut)}
+.res button{border:0;background:none;color:var(--ok);font-weight:600;text-decoration:underline;font-size:14px;padding:0;min-height:32px}
 main{max-width:1240px;margin:0 auto;padding:16px 16px 30px}
 #q{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:16px;margin-bottom:10px;background:var(--card)}
 .tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
@@ -151,22 +167,21 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
     <div class="bar" style="height:5px;margin-top:6px"><i id="bS"></i></div></div>
 </header>
 
+<section class="tools">
+  <div class="trow">
+    <input id="q" type="search" placeholder="Ground, Verein oder Stadtteil suchen">
+    <div class="seg" id="stSeg" style="max-width:300px;flex:0 1 300px"><button data-s="all">Alle</button><button data-s="open">Offen</button><button data-s="done">Besucht</button></div>
+    <button class="fbtn" id="fBtn">Filter <b id="fN"></b></button>
+  </div>
+  <div id="fp" hidden></div>
+  <div class="res"><span id="resN"></span><button id="resZ" hidden>Auf Karte zeigen</button><button id="resR" hidden>Zurücksetzen</button></div>
+</section>
 <section class="mapbox"><div id="map"></div>
-  <div class="bsw" id="bsw"><button data-b="osm">OSM</button><button data-b="abk">Abhak-Stil</button></div>
+  <div class="bsw" id="bsw"><button data-b="osm">OSM</button><button data-b="sat">Satellit</button><button data-b="abk">Abhak-Stil</button></div>
   <div class="leg"><span><i class="d"></i>besucht</span><span><i class="o"></i>offen</span><span><i class="a"></i>abgerissen</span></div>
   <button class="loc" id="locate">Wo bin ich?</button></section>
 
 <main>
-  <input id="q" type="search" placeholder="Ground, Verein oder Stadtteil suchen">
-  <div class="tabs">
-    <button data-m="all" class="on">Alle</button>
-    <button data-m="open">Offen</button>
-    <button data-m="done">Besucht</button>
-    <button data-m="bz">Nach Bezirk</button>
-    <button data-m="club">Mit Verein</button>
-    <button data-m="ab">Abgerissen</button>
-    <label><input type="checkbox" id="cAb" checked> Abgerissene auf Karte</label>
-  </div>
   <div id="list"></div>
   <p><button id="imp" class="btn ghost" hidden style="width:100%"></button></p>
   <p id="adm" hidden><label class="btn ghost" style="display:block;text-align:center;cursor:pointer">Daten aktualisieren (JSON hochladen)<input type="file" id="fUp" accept=".json,application/json" hidden></label><span class="msg" id="aMsg"></span></p>
@@ -222,6 +237,7 @@ const PANES={land:410,water:415,road:418,line:425,mark:450};
 const rend={};
 for(const k in PANES){map.createPane('p_'+k).style.zIndex=PANES[k];rend[k]=L.canvas({pane:'p_'+k,padding:.3})}
 const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'});
 let base=localStorage.getItem('ghBase')||'osm';
 let stFill=null,stLine=null,bzLayer=null,abk=null,stJson=null;const stByName={};
 const NI={interactive:false};
@@ -249,7 +265,9 @@ function applyBase(){
   document.querySelectorAll('#bsw button').forEach(b=>b.classList.toggle('on',b.dataset.b===base));
   const A=base==='abk';
   document.getElementById('map').classList.toggle('abk',A);
-  if(A){tiles.remove();loadAbk().then(()=>{if(base!=='abk'||!abk)return;for(const k of ['water','air','babc','bab','hvs','hvs2'])abk[k].addTo(map);applyBase2()});}
+  sat.remove();
+  if(base==='sat'){tiles.remove();sat.addTo(map);sat.bringToBack();if(abk)for(const k in abk)abk[k].remove()}
+  else if(A){tiles.remove();loadAbk().then(()=>{if(base!=='abk'||!abk)return;for(const k of ['water','air','babc','bab','hvs','hvs2'])abk[k].addTo(map);applyBase2()});}
   else{tiles.addTo(map);tiles.bringToBack();if(abk)for(const k in abk)abk[k].remove();}
   applyBase2();
 }
@@ -258,8 +276,9 @@ function zoomRoads(){if(!abk||base!=='abk')return;const z=map.getZoom();
 function applyBase2(){
   const A=base==='abk';
   stFill&&stFill.setStyle(()=>({stroke:false,fillColor:cv('--open'),fillOpacity:A?1:0}));
-  stLine&&stLine.setStyle(()=>A?{color:cv('--stl'),weight:1,opacity:1,fill:false}:{color:cv('--stm'),weight:1.3,opacity:.75,fill:false});
-  bzLayer&&bzLayer.setStyle(()=>A?{color:cv('--bzm'),weight:2,opacity:1,fill:false}:{color:cv('--bzl'),weight:2.6,opacity:1,fill:false});
+  const SA=base==='sat';
+  stLine&&stLine.setStyle(()=>SA?{color:'#fff',weight:1,opacity:.75,fill:false}:A?{color:cv('--stl'),weight:1,opacity:1,fill:false}:{color:cv('--stm'),weight:1.3,opacity:.75,fill:false});
+  bzLayer&&bzLayer.setStyle(()=>SA?{color:'#ffd54a',weight:2.4,opacity:1,fill:false}:A?{color:cv('--bzm'),weight:2,opacity:1,fill:false}:{color:cv('--bzl'),weight:2.6,opacity:1,fill:false});
   if(abk){abk.water.setStyle({fillColor:cv('--water')});abk.air.setStyle({fillColor:cv('--air'),color:cv('--stl')});
     abk.babc.setStyle({color:cv('--babc'),weight:4.2});abk.bab.setStyle({color:cv('--bab'),weight:2.6});
     abk.hvs.setStyle({color:cv('--road'),weight:2.8});abk.hvs2.setStyle({color:cv('--road'),weight:1.8});zoomRoads()}
@@ -273,7 +292,7 @@ map.on('locationfound',e=>{meDot&&meDot.remove();meDot=L.circleMarker(e.latlng,{
 map.on('locationerror',()=>alert('Standort nicht verfügbar. Bitte Standortfreigabe prüfen.'));
 
 /* ---------------- Zustand ---------------- */
-let S=[], visits={}, active=null, saveVisit=null, removeVisit=null, showAb=true, dataMeta={}, me=null;
+let S=[], visits={}, active=null, saveVisit=null, removeVisit=null, dataMeta={}, me=null;
 const markers={};
 function styleBase(){if(typeof applyBase2==='function')applyBase2()}
 function paintStadtteile(){
@@ -282,7 +301,7 @@ function paintStadtteile(){
   for(const n in stByName){
     const l=stByName[n];
     if(A&&!(n===sel||done.has(n))){l.setStyle({fillColor:cv('--open'),fillOpacity:1});continue}
-    l.setStyle(n===sel?{fillColor:cv('--act'),fillOpacity:A?.7:.3}:done.has(n)?{fillColor:cv('--ok'),fillOpacity:A?.55:.28}:has.has(n)?{fillColor:cv('--stl'),fillOpacity:.1}:{fillOpacity:0});
+    l.setStyle(n===sel?{fillColor:cv('--act'),fillOpacity:A?.7:.3}:done.has(n)?{fillColor:cv('--ok'),fillOpacity:A?.55:.28}:has.has(n)&&base==='osm'?{fillColor:cv('--stl'),fillOpacity:.1}:{fillOpacity:0});
   }
 }
 function styleFor(s){const ok=!!visits[s.id],act=active===s.id,ab=!!s.ab;
@@ -291,7 +310,7 @@ function drawMarkers(){
   for(const id in markers){markers[id].remove();delete markers[id]}
   const ordered=[...S].sort((a,b)=>(!!visits[a.id])-(!!visits[b.id]));
   for(const s of ordered){
-    if(s.ab&&!showAb&&!visits[s.id])continue;
+    if(!passes(s)&&s.id!==active)continue;
     const m=L.circleMarker(s.ll,{...styleFor(s),pane:'p_mark',renderer:rend.mark,bubblingMouseEvents:false}).addTo(map);
     m.bindTooltip(s.n,{direction:'top',offset:[0,-6]});
     m.on('click',()=>open(s.id));markers[s.id]=m;
@@ -325,22 +344,69 @@ $('#sx').onclick=close;
 map.on('click',close);
 
 /* ---------------- Liste ---------------- */
-let mode='all',limit=60;
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{mode=b.dataset.m;limit=60;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));renderList()});
-$('#q').addEventListener('input',()=>{limit=60;renderList()});
-$('#cAb').onchange=e=>{showAb=e.target.checked;drawMarkers();restyle()};
+let limit=60;
+const F={st:'all',bz:new Set(),ab:'yes',club:'all',ug:new Set(),kap:0,lvl:new Set(),fl:false,q:'',grp:false};
+const LG=[['a','Bis Regionalliga',n=>n<=4],['b','Oberliga',n=>n===5],['c','Verbands-/Landesliga',n=>n>=6&&n<=7],['d','Bezirksliga und tiefer',n=>n>=8]];
+const lvls=s=>((s.det&&s.det.vereine)||[]).map(v=>v.lvl).filter(x=>x!=null);
+const kapN=s=>+String(s.kap||'').replace(/\./g,'')||0;
+const hasFl=s=>/^\s*ja/i.test((s.det&&s.det.daten&&s.det.daten['Flutlicht vorhanden'])||'');
+function passes(s){
+  const v=!!visits[s.id];
+  if(F.st==='open'&&v||F.st==='done'&&!v)return false;
+  if(F.bz.size&&!F.bz.has(s.b))return false;
+  if(F.ab==='no'&&s.ab||F.ab==='only'&&!s.ab)return false;
+  if(F.club==='with'&&!s.v.length||F.club==='without'&&s.v.length)return false;
+  if(F.ug.size&&!F.ug.has(s.ug||'unbekannt'))return false;
+  if(F.kap&&kapN(s)<F.kap)return false;
+  if(F.lvl.size){const L=lvls(s);if(!LG.some(([k,,f])=>F.lvl.has(k)&&L.some(f)))return false}
+  if(F.fl&&!hasFl(s))return false;
+  if(F.q&&!(s.n+' '+s.v.join(' ')+' '+s.st).toLowerCase().includes(F.q))return false;
+  return true;
+}
+const nFilters=()=>(F.bz.size?1:0)+(F.ab!=='yes'?1:0)+(F.club!=='all'?1:0)+(F.ug.size?1:0)+(F.kap?1:0)+(F.lvl.size?1:0)+(F.fl?1:0)+(F.grp?0:0);
+function chipRow(k,items){return `<div class="tabs">${items.map(([v,l,on])=>`<button data-k="${k}" data-v="${esc(v)}" class="${on?'on':''}">${esc(l)}</button>`).join('')}</div>`}
+function buildFilters(){
+  const bzs=[...new Set(S.map(s=>s.b))].sort((a,b)=>a.localeCompare(b,'de'));
+  const ugs=[...new Set(S.map(s=>s.ug||'unbekannt'))].sort((a,b)=>a.localeCompare(b,'de'));
+  const anyL=S.some(s=>lvls(s).length),anyFl=S.some(s=>s.det&&s.det.daten&&s.det.daten['Flutlicht vorhanden']);
+  $('#fp').innerHTML=
+   `<div class="fl">Bestand</div>`+chipRow('ab',[['no','Nur bestehende',F.ab==='no'],['yes','Auch abgerissene',F.ab==='yes'],['only','Nur abgerissene',F.ab==='only']])
+  +`<div class="fl">Verein</div>`+chipRow('club',[['all','Alle',F.club==='all'],['with','Mit Verein',F.club==='with'],['without','Ohne Verein',F.club==='without']])
+  +`<div class="fl">Bezirk</div>`+chipRow('bz',bzs.map(b=>[b,b,F.bz.has(b)]))
+  +(anyL?`<div class="fl">Ligaebene des Vereins</div>`+chipRow('lvl',LG.map(([k,l])=>[k,l,F.lvl.has(k)])):'')
+  +`<div class="fl">Untergrund</div>`+chipRow('ug',ugs.map(u=>[u,u,F.ug.has(u)]))
+  +`<div class="fl">Kapazität mindestens</div><select id="fKap">${[[0,'egal'],[1000,'1.000'],[2500,'2.500'],[5000,'5.000'],[10000,'10.000'],[20000,'20.000']].map(([v,l])=>`<option value="${v}"${F.kap===v?' selected':''}>${l}</option>`).join('')}</select>`
+  +(anyFl?`<label class="ck"><input type="checkbox" id="fFl"${F.fl?' checked':''}> Nur mit Flutlicht</label>`:'')
+  +`<label class="ck"><input type="checkbox" id="fGrp"${F.grp?' checked':''}> Liste nach Bezirk gruppieren</label>`;
+}
+function applyFilters(redraw=true){
+  document.querySelectorAll('#stSeg button').forEach(b=>b.classList.toggle('on',b.dataset.s===F.st));
+  const n=nFilters();$('#fN').textContent=n||'';$('#fBtn').classList.toggle('on',!$('#fp').hidden);
+  const shown=S.filter(passes).length;
+  $('#resN').textContent=`${shown} von ${S.length} Grounds angezeigt`;
+  $('#resZ').hidden=!shown||shown===S.length;
+  $('#resR').hidden=!(n||F.st!=='all'||F.q);
+  limit=60;if(redraw){drawMarkers();restyle()}renderList();
+}
+$('#fBtn').onclick=()=>{$('#fp').hidden=!$('#fp').hidden;applyFilters(false)};
+$('#stSeg').onclick=e=>{const b=e.target.closest('[data-s]');if(b){F.st=b.dataset.s;applyFilters()}};
+$('#q').addEventListener('input',e=>{F.q=e.target.value.trim().toLowerCase();applyFilters()});
+$('#fp').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k,v=b.dataset.v;
+  if(F[k] instanceof Set){F[k].has(v)?F[k].delete(v):F[k].add(v)}else F[k]=v;
+  buildFilters();applyFilters()});
+$('#fp').addEventListener('change',e=>{
+  if(e.target.id==='fKap')F.kap=+e.target.value;
+  if(e.target.id==='fFl')F.fl=e.target.checked;
+  if(e.target.id==='fGrp')F.grp=e.target.checked;
+  applyFilters()});
+$('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'yes',club:'all',kap:0,fl:false,q:''});F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyFilters()};
+$('#resZ').onclick=()=>{const pts=S.filter(passes).map(s=>s.ll);if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:15});$('#map').scrollIntoView({behavior:'smooth',block:'center'})};
 function item(s){const v=visits[s.id];
-  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${s.v.length?s.v.map(esc).join(', ')+' · ':''}${esc(s.st)}${v&&v.d?' · '+fmtD(v.d):''}</small></div><button class="tick" aria-label="${v?'Als nicht besucht markieren':'Als besucht markieren'}"></button></div>`}
+  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${s.v.length?s.v.map(esc).join(', ')+' · ':''}${esc(s.st)}${v&&v.d?' · '+fmtD(v.d):''}</small></div><div class="tick" title="Als besucht markieren"></div></div>`}
 function renderList(){
-  let L_=[...S].sort((a,b)=>a.n.localeCompare(b.n,'de'));
-  if(mode==='open')L_=L_.filter(s=>!visits[s.id]);
-  if(mode==='done')L_=L_.filter(s=>visits[s.id]);
-  if(mode==='club')L_=L_.filter(s=>s.v.length);
-  if(mode==='ab')L_=L_.filter(s=>s.ab);
-  const q=$('#q').value.trim().toLowerCase();
-  if(q)L_=L_.filter(s=>(s.n+' '+s.v.join(' ')+' '+s.st).toLowerCase().includes(q));
+  const L_=S.filter(passes).sort((a,b)=>a.n.localeCompare(b.n,'de'));
   let h='';
-  if(mode==='bz'){const by={};L_.forEach(s=>(by[s.b]=by[s.b]||[]).push(s));
+  if(F.grp){const by={};L_.forEach(s=>(by[s.b]=by[s.b]||[]).push(s));
     for(const b of Object.keys(by).sort((a,c)=>a.localeCompare(c,'de'))){const n=by[b].filter(s=>visits[s.id]).length;h+=`<div class="grp">${esc(b)} · ${n}/${by[b].length}</div>`+by[b].map(item).join('')}}
   else{h=L_.slice(0,limit).map(item).join('')||'<p style="color:var(--mut)">Nichts gefunden.</p>';
     if(L_.length>limit)h+=`<button class="more" id="more">Weitere ${L_.length-limit} anzeigen</button>`}
@@ -354,13 +420,13 @@ function refresh(){
   const nG=S.filter(s=>visits[s.id]).length,all=new Set(S.map(s=>s.st)),nS=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)).size;
   $('#sG').textContent=nG;$('#tG').textContent=S.length;$('#bG').style.width=(S.length?100*nG/S.length:0)+'%';
   $('#sS').textContent=nS;$('#tS').textContent=all.size;$('#bS').style.width=(all.size?100*nS/all.size:0)+'%';
-  restyle();renderList();
+  applyFilters();
   if(active)open(active);
   const X=S.filter(s=>s.kx&&!visits[s.id]);
   $('#imp').hidden=!X.length;$('#imp').textContent=`Meine ${X.length} Europlan-Kreuze als besucht übernehmen`;
   $('#imp').onclick=async()=>{for(const s of X)await saveVisit(s.id,{d:null,src:'europlan'},true);refresh()};
 }
-function setData(grounds){S=grounds;drawMarkers();refresh()}
+function setData(grounds){S=grounds;buildFilters();drawMarkers();refresh()}
 applyTheme();
 window.__setData=setData; // nur für lokale Vorschau ohne Firebase
 
