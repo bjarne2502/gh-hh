@@ -37,6 +37,7 @@ DETAIL_PATH = re.compile(r"/spiel/[^/]+/-/spiel/[A-Za-z0-9]{10,40}")
 API_HOST = "https://www.fussball.de"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9]{10,40}$")
 GROUND_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+VERIFIED_CLUB_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/-/id/[A-Za-z0-9]{10,40}")
 
 
 class LookupError(Exception):
@@ -62,7 +63,7 @@ def club_id(url: str) -> str:
 
 def club_label(value: str) -> str:
     """Extract the base club label from the privately supplied team names."""
-    value = clean(value)
+    value = clean(re.sub(r"^IM\s+UMBAU\s+", "", value, flags=re.I))
     if re.match(r"^(?:ehemals|zukünftig|früher|vormals)\b", value, re.I):
         return ""
     # Only remove recognized team suffixes, not club identifiers.
@@ -79,6 +80,7 @@ def club_label(value: str) -> str:
 
 def club_terms(label: str) -> tuple[str, set[str]]:
     """Compare normalized spellings conservatively, without fuzzy guessing."""
+    label = clean(re.sub(r"^IM\s+UMBAU\s+", "", label, flags=re.I))
     base = re.sub(r"\b(?:18|19|20)\d{2}\b", "", label)
     base = clean(base)
     # The published club name may omit a standalone Hamburg or a club prefix.
@@ -148,6 +150,14 @@ def validate_config(raw):
             raise ValueError("Ungültige Vereinsnamenzuordnung")
         if any(not isinstance(label, str) or not club_label(label) or len(label) > 120 for label in labels):
             raise ValueError("Ungültiger Vereinsname")
+    verified = raw.get("verified_club_paths", {})
+    if not isinstance(verified, dict):
+        raise ValueError("Ungültige bestätigte Vereinsseiten")
+    configured_labels = {label for labels in candidates.values() for label in labels}
+    for label, path in verified.items():
+        if label not in configured_labels or not isinstance(path, str) or not VERIFIED_CLUB_PATH.fullmatch(path):
+            raise ValueError("Unzulässige bestätigte Vereinsseite")
+        club_id(API_HOST + "/verein/" + path)
     aliases = validate_aliases(raw.get("venue_aliases", {"version":1,"aliases":[]}), grounds)
     return grounds, mappings, aliases
 
@@ -375,9 +385,25 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     # Return the best confirmed partial result, never claim there are no games.
     urls = list(mappings.get(gid, []))
     labels = config.get("club_candidates", {}).get(gid, [])
+    verified = config.get("verified_club_paths", {})
+    unresolved = []
+    skipped_fixed = False
+    for label in labels:
+        if label not in verified:
+            unresolved.append(label)
+            continue
+        url = API_HOST + "/verein/" + verified[label]
+        if club_id(url) in {club_id(u) for u in urls}:
+            continue
+        if len(urls) >= MAX_CLUBS:
+            skipped_fixed = True
+            continue
+        urls.append(url)
+    if skipped_fixed:
+        warnings.append("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft")
     searches = 0
     stopped = False
-    for label in labels:
+    for label in unresolved:
         if len(urls) >= MAX_CLUBS or searches >= MAX_SEARCHES:
             warnings.append("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft")
             break
