@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#ffffff">
 <script>try{const t=localStorage.getItem('ghTheme')||'light',d=t==='dark'||(t==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.dataset.theme='dark'}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="prototype/ground_match_scraper/ground-match-preview.css">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon-64.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -220,11 +221,13 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
   <div class="meta" id="sM"></div>
   <div id="sD"></div>
   <div class="chips" id="sC"></div>
+  <div id="nextMatches"></div>
   <div id="sR"></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script type="module">
+import { renderGroundMatches, resetGroundMatches } from "./prototype/ground_match_scraper/ground-match-preview.js";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA50K0303f4EMcJXRtAq0B_DQW_CZ_VhU4",
   authDomain: "hamburg-abhaken.firebaseapp.com",
@@ -394,6 +397,7 @@ function open(id){
     +(s.kap?`<span class="chip">👥 ${esc(s.kap)}</span>`:'')+(s.ug?`<span class="chip">${esc(s.ug)}</span>`:'')
     +(s.url?`<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">Europlan ↗</a>`:'')
     +`<a class="chip" href="https://www.openstreetmap.org/?mlat=${s.ll[0]}&mlon=${s.ll[1]}#map=17/${s.ll[0]}/${s.ll[1]}" target="_blank" rel="noopener">Route ↗</a>`;
+  renderGroundMatches($('#nextMatches'),s);
   renderGames(s);
   $('#sheet').classList.add('open');restyle();
 }
@@ -607,8 +611,9 @@ try{
   $('#bGoogle').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>$('#lMsg').textContent='Anmeldung fehlgeschlagen ('+e.code+')');
   $('#fMail').onsubmit=e=>{e.preventDefault();signInWithEmailAndPassword(auth,$('#em').value,$('#pw').value).catch(e=>$('#lMsg').textContent='Anmeldung fehlgeschlagen ('+e.code+')')};
 
-  let unsub=null;
+  let unsub=null, matchUser=null;
   onAuthStateChanged(auth,async u=>{
+    if(matchUser!==u?.uid){resetGroundMatches();matchUser=u?.uid;}
     unsub&&unsub();unsub=null;visits={};
     if(!u){gate('gLogin');$('#who').innerHTML='';setSync('Nicht angemeldet');return}
     $('#who').innerHTML=`${esc(u.displayName||u.email||'')}<br><button id="bOut">Abmelden</button>`;
@@ -671,3 +676,4 @@ match /gh_progress/{uid} {
 </script>
 </body>
 </html>
+

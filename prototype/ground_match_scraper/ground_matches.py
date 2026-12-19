@@ -44,13 +44,67 @@ def address_key(address: str) -> tuple[str, str, str] | None:
     postal = re.search(r"\b(\d{5})\b", address)
     if not postal:
         return None
-    # Address before postcode, e.g. "Lokstedter Steindamm 87 - Hoheluft".
-    street_address = address[:postal.start()].split(",")[-2:] if "," in address[:postal.start()] else [address[:postal.start()]]
-    street_address = next((s.strip() for s in reversed(street_address) if re.search(r"\d", s)), "")
-    house = re.match(r"(.+?)\s+(\d+\s*[a-zA-Z]?(?:[-/]\d+)?)\b", street_address)
-    if not house:
-        return None
-    return norm(house.group(1)), norm(house.group(2)), postal.group(1)
+    street_address = address[:postal.start()].strip(" ,")
+    # Keep hyphenated street names but remove a separated district suffix.
+    street_address = re.split(r"\s+-\s+", street_address, maxsplit=1)[0].strip()
+    house = re.fullmatch(r"(.+?)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*(?:\d+\s*[a-zA-Z]?|[a-zA-Z]))?)", street_address)
+    if house:
+        return norm(house.group(1)), norm(house.group(2)), postal.group(1)
+    if street_address:
+        return norm(street_address), "", postal.group(1)
+    return None
+
+
+def compatible_address(a, b) -> bool:
+    # A missing house number is not a contradictory address. Different
+    # known house numbers never match automatically.
+    return bool(a and b and a[0] == b[0] and a[2] == b[2] and
+                (not a[1] or not b[1] or a[1] == b[1]))
+
+
+def name_key(value: str) -> str:
+    value = clean(value.lower())
+    value = re.sub(r"^(?:bezirks)?(?:sportanlage|sportplatz|sportzentrum|sportcentrum|sportpark)\s+", "", value)
+    value = re.sub(r"\bpl\.\s*(\d+)\b", r"platz \1", value)
+    return norm(value)
+
+
+def surface_key(value: str) -> str:
+    value = norm(value)
+    if "kunstrasen" in value:
+        return "kunstrasen"
+    if "hybridrasen" in value:
+        return "hybridrasen"
+    if value in ("rasen", "rasenplatz", "naturrasen", "naturrasenplatz"):
+        return "naturrasen"
+    if value in ("asche", "aschenplatz", "hartplatz", "tenne", "tennenplatz"):
+        return "asche"
+    return ""
+
+
+def active_grounds(grounds: list[dict]) -> list[dict]:
+    return [g for g in grounds if not g.get("ab") and g.get("url")]
+
+
+def audit_grounds(grounds: list[dict]) -> dict:
+    by_street = defaultdict(list)
+    by_address = defaultdict(list)
+    unknown_number = []
+    unparsed = []
+    for g in active_grounds(grounds):
+        key = address_key((g.get("det") or {}).get("adr", ""))
+        if not key:
+            unparsed.append(g["id"])
+            continue
+        by_street[(key[0], key[2])].append(g["id"])
+        if key[1]:
+            by_address[key].append(g["id"])
+        else:
+            unknown_number.append(g["id"])
+    return {"active": len(active_grounds(grounds)), "unparsed": unparsed,
+            "without_house_number": unknown_number, "shared_full_addresses": 
+            [v for v in by_address.values() if len(v) > 1],
+            "shared_streets": [v for v in by_street.values() if len(v) > 1]}
 
 
 def supported_category(value: str) -> bool:
@@ -73,46 +127,61 @@ def match_id(url: str) -> str:
     return m.group(1)
 
 
-def parse_plan(source: bytes, now: datetime) -> list[dict]:
+def parse_plan(source: bytes, now: datetime, exclusions: dict | None = None) -> list[dict]:
     doc = html.fromstring(source)
     categories = doc.xpath(f'//div[{by_class("stage-profile-content")}]/p[{by_class("subline")}][1]')
     category = text(categories[0]).split("|")[0].strip() if categories else ""
-    if not supported_category(category):
-        raise ValueError(f"Mannschaftsart nicht unterstützt oder nicht erkennbar: {category!r}")
     table = doc.xpath('//*[@id="id-team-matchplan-table"]//tbody')
+    club = False
+    if not table:
+        table = doc.xpath('//*[@id="id-club-matchplan-table"]//tbody')
+        club = bool(table)
     if not table:
         raise ValueError("Spielplantabelle nicht gefunden; leere/neu gestaltete Seite?")
+    if not club and not supported_category(category):
+        raise ValueError(f"Mannschaftsart nicht unterstützt oder nicht erkennbar: {category!r}")
     pending = None
     found = {}
+    exclusions = exclusions if exclusions is not None else {}
     for row in table[0].xpath("./tr"):
         classes = row.get("class", "").split()
         if "row-headline" in classes:
             headline = text(row)
             match = DATE.search(headline)
+            segments = headline.split("|")
+            row_category = segments[1].strip() if club and len(segments) >= 3 else category
+            competition = segments[-1].strip() if len(segments) > 1 else ""
             pending = None
-            if match:
-                kickoff = datetime.strptime(" ".join(match.groups()), "%d.%m.%Y %H:%M").replace(tzinfo=BERLIN)
-                competition = headline.split("|", 1)[-1].strip()
-                pending = (kickoff, competition, headline)
+            if supported_category(row_category):
+                kickoff = datetime.strptime(" ".join(match.groups()), "%d.%m.%Y %H:%M").replace(tzinfo=BERLIN) if match else None
+                pending = {"kickoff": kickoff, "competition": competition,
+                           "category": row_category, "label": headline}
         elif "row-competition" in classes and pending:
-            if CANCELLED.search(text(row)):
-                pending = None
+            pending["label"] += " " + text(row)
         elif pending:
             links = row.xpath(f'.//td[{by_class("column-detail")}]/a/@href')
             clubs = row.xpath(f'.//div[{by_class("club-name")}]')
-            if not links or len(clubs) != 2:
+            if not links:
                 continue
-            kickoff, competition, headline = pending
+            current = pending
             pending = None
-            if kickoff <= now or CANCELLED.search(headline + " " + text(row)):
-                continue
             try:
                 mid = match_id(links[0])
             except ValueError:
                 continue
+            kickoff = current["kickoff"]
+            if CANCELLED.search(current["label"] + " " + text(row)):
+                exclusions[mid] = "cancelled_or_changed"
+                continue
+            if not kickoff or kickoff <= now:
+                exclusions[mid] = "past_or_missing_kickoff"
+                continue
+            if len(clubs) != 2:
+                exclusions[mid] = "missing_teams"
+                continue
             found[mid] = {"id": mid, "kickoff": kickoff.isoformat(), "home": text(clubs[0]),
-                          "away": text(clubs[1]), "category": category,
-                          "competition": competition, "url": links[0]}
+                          "away": text(clubs[1]), "category": current["category"],
+                          "competition": current["competition"], "url": links[0]}
     return sorted(found.values(), key=lambda row: row["kickoff"])
 
 
@@ -137,20 +206,70 @@ def parse_detail(source: bytes) -> dict:
             "competition": text(competition[0]) if competition else ""}
 
 
-def match_ground(venue: dict, grounds: list[dict]) -> dict:
+def validate_aliases(data: dict, grounds: list[dict]) -> dict:
+    if data.get("version") != 1 or not isinstance(data.get("aliases"), list):
+        raise ValueError("Aliasdatei braucht version: 1 und aliases-Liste")
+    active = {g["id"]: g for g in active_grounds(grounds)}
+    result = {}
+    for alias in data["aliases"]:
+        if not isinstance(alias, dict) or not all(isinstance(alias.get(k), str) and alias[k].strip()
+                                                  for k in ("name", "address", "ground_id")):
+            raise ValueError("Alias braucht name, address und ground_id")
+        key = address_key(alias["address"])
+        ground = active.get(alias["ground_id"])
+        if not key or not ground:
+            raise ValueError(f"Unbekannter Ground oder unlesbare Adresse: {alias}")
+        if not compatible_address(key, address_key((ground.get("det") or {}).get("adr", ""))):
+            raise ValueError(f"Alias widerspricht Groundadresse: {alias}")
+        source_key = (norm(alias["name"]), key)
+        if source_key in result and result[source_key] != ground["id"]:
+            raise ValueError(f"Widersprüchliche Aliasse: {alias}")
+        result[source_key] = ground["id"]
+    return result
+
+
+def match_ground(venue: dict, grounds: list[dict], aliases: dict | None = None) -> dict:
     key = address_key(venue.get("address", ""))
     if not key:
         return {"status": "unrecognized_address"}
-    candidates = [g for g in grounds if not g.get("ab") and g.get("url") and
-                  address_key((g.get("det") or {}).get("adr", "")) == key]
-    # Same address is insufficient for multi-pitch facilities. Never pick by
-    # proximity or by home club; require a unique name AND address for now.
-    exact = [g for g in candidates if norm(g["n"]) == norm(venue["name"])]
-    if len(exact) == 1:
-        return {"status": "matched", "ground_id": exact[0]["id"], "ground_name": exact[0]["n"]}
+    candidates = [g for g in active_grounds(grounds)
+                  if compatible_address(address_key((g.get("det") or {}).get("adr", "")), key)]
     if not candidates:
         return {"status": "no_address_match"}
-    return {"status": "needs_review", "candidates": [{"id": g["id"], "name": g["n"]} for g in candidates]}
+
+    def surface_compatible(g):
+        a, b = surface_key(venue.get("surface") or ""), surface_key(g.get("ug") or "")
+        return not a or not b or a == b
+
+    def result(g, method):
+        return {"status": "matched", "ground_id": g["id"], "ground_name": g["n"], "method": method}
+
+    # Exact confirmed aliases take precedence; do not silently override an
+    # alias if the pitch surface is inconsistent with the Ground dataset.
+    alias_id = (aliases or {}).get((norm(venue["name"]), key))
+    if alias_id:
+        chosen = [g for g in candidates if g["id"] == alias_id]
+        if len(chosen) == 1 and surface_compatible(chosen[0]):
+            return result(chosen[0], "confirmed_alias")
+        reason = "alias_surface_or_address_conflict"
+    else:
+        exact = [g for g in candidates if norm(g["n"]) == norm(venue["name"])]
+        if len(exact) == 1 and surface_compatible(exact[0]):
+            return result(exact[0], "exact_name_address")
+        # Strip only generic facility prefixes and normalize explicit 'Pl.'.
+        # Do not infer that an unnumbered pitch is Platz 1; keep numbers intact.
+        equivalent = [g for g in candidates if name_key(g["n"]) == name_key(venue["name"])]
+        if len(equivalent) == 1 and surface_compatible(equivalent[0]):
+            return result(equivalent[0], "normalized_name_address")
+        reason = "ambiguous_or_different_name"
+        if exact and not any(surface_compatible(g) for g in exact):
+            reason = "surface_conflict"
+
+    return {"status": "needs_review", "reason": reason, "alias_template":
+            {"name": venue["name"], "address": venue["address"], "ground_id": ""},
+            "candidates": [{"id": g["id"], "name": g["n"], "surface": g.get("ug"),
+                            "address": (g.get("det") or {}).get("adr", ""),
+                            "surface_compatible": surface_compatible(g)} for g in candidates]}
 
 
 class LimitedFetcher:
@@ -178,15 +297,43 @@ class LimitedFetcher:
         return result
 
 
-def inspect(plan: bytes, now: datetime, grounds: list[dict], detail_reader, limit: int) -> dict:
-    fixtures = parse_plan(plan, now)
+def inspect_many(plans: list[bytes], now: datetime, grounds: list[dict],
+                 detail_reader, limit: int | None = None, aliases: dict | None = None) -> dict:
+    # One match often appears in both teams' schedules. A conflict in dates
+    # between snapshots is not resolvable by guessing which one is newer.
+    unique = {}
+    conflicts = {}
+    plan_errors = []
+    exclusions = {}
+    for i, plan in enumerate(plans, 1):
+        try:
+            rows = parse_plan(plan, now, exclusions)
+        except ValueError as err:
+            plan_errors.append({"plan": i, "reason": str(err)})
+            continue
+        for row in rows:
+            mid = row["id"]
+            old = unique.get(mid)
+            if old and (old["kickoff"] != row["kickoff"]):
+                conflicts[mid] = {"id": mid, "variants": [old, row],
+                                  "assignment": {"status": "conflicting_kickoff"}}
+            elif not old:
+                unique[mid] = row
+    for mid, reason in exclusions.items():
+        if mid in unique:
+            conflicts[mid] = {"id": mid, "variants": [unique[mid]],
+                              "assignment": {"status": "conflicting_status", "reason": reason}}
+    fixtures = sorted([row for mid, row in unique.items() if mid not in conflicts],
+                      key=lambda row: row["kickoff"])
     grouped = defaultdict(list)
-    review = []
+    review = list(conflicts.values())
+    checked = 0
     for fixture in fixtures[:limit]:
+        checked += 1
         try:
             venue = parse_detail(detail_reader(fixture))
             if venue["status"] == "venue_found":
-                assignment = match_ground(venue, grounds)
+                assignment = match_ground(venue, grounds, aliases)
             else:
                 assignment = {"status": venue["status"]}
             result = {**fixture, "venue": venue, "assignment": assignment}
@@ -194,41 +341,50 @@ def inspect(plan: bytes, now: datetime, grounds: list[dict], detail_reader, limi
                 grouped[assignment["ground_id"]].append(result)
             else:
                 review.append(result)
+        except FileNotFoundError:
+            review.append({**fixture, "assignment": {"status": "missing_detail"}})
         except (OSError, ValueError) as err:
             review.append({**fixture, "assignment": {"status": "detail_error", "reason": str(err)}})
-    return {"checked_at": now.isoformat(), "complete": False,
-            "eligible_in_list": len(fixtures), "checked": min(len(fixtures), limit),
+    return {"schema_version": 1, "checked_at": now.isoformat(), "complete": False,
+            "plans": len(plans), "plan_errors": plan_errors, "eligible_in_list": len(unique),
+            "checked": checked, "matched": sum(map(len, grouped.values())),
             "grounds": {gid: sorted(rows, key=lambda x: x["kickoff"])[:5] for gid, rows in grouped.items()},
-            "review": review}
+            "review": review, "ground_audit": audit_grounds(grounds)}
+
+
+def inspect(plan: bytes, now: datetime, grounds: list[dict], detail_reader, limit: int) -> dict:
+    return inspect_many([plan], now, grounds, detail_reader, limit)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--team-url", help="One public team page, manual private test only")
-    source.add_argument("--plan-html", type=Path, help="Local team HTML")
+    source.add_argument("--plan-html", type=Path, action="append", help="Local team/club HTML; repeat for multiple plans")
     parser.add_argument("--details-dir", type=Path, help="Local detail HTML files named <match-id>.html")
     parser.add_argument("--grounds", required=True, type=Path, help="User's private grounds JSON")
-    parser.add_argument("--limit", type=int, default=4, choices=range(1, 6), help="Max 5 details per test")
+    parser.add_argument("--limit", type=int, choices=range(1, 6), help="Max 5 details per online test; optional sample limit offline")
+    parser.add_argument("--aliases", type=Path, help="Private JSON mapping confirmed source venue names to ground IDs")
     parser.add_argument("--now", help="Override ISO test time (Europe/Berlin if naive)")
     parser.add_argument("--output", type=Path, required=True, help="Local private JSON report")
     args = parser.parse_args()
     grounds = json.loads(args.grounds.read_text(encoding="utf-8"))["grounds"]
+    aliases = validate_aliases(json.loads(args.aliases.read_text(encoding="utf-8")), grounds) if args.aliases else {}
     now = datetime.fromisoformat(args.now) if args.now else datetime.now(BERLIN)
     if now.tzinfo is None:
         now = now.replace(tzinfo=BERLIN)
     if args.plan_html:
         if not args.details_dir:
             parser.error("--plan-html benötigt --details-dir")
-        plan = args.plan_html.read_bytes()
+        plans = [p.read_bytes() for p in args.plan_html]
         reader = lambda f: (args.details_dir / (f["id"] + ".html")).read_bytes()
     else:
         fetcher = LimitedFetcher()
-        plan = fetcher.get(args.team_url, "mannschaft")
+        plans = [fetcher.get(args.team_url, "mannschaft")]
         reader = lambda f: fetcher.get(f["url"], "spiel")
-    output = inspect(plan, now, grounds, reader, args.limit)
+    output = inspect_many(plans, now, grounds, reader, args.limit if args.plan_html else (args.limit or 4), aliases)
     args.output.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{output['checked']} Stichproben, {sum(map(len, output['grounds'].values()))} zugeordnet, "
+    print(f"{output['checked']} Stichproben, {output['matched']} zugeordnet, "
           f"{len(output['review'])} zur Prüfung. {args.output}")
 
 

@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime
 
 from ground_matches import (
-    BERLIN, address_key, inspect, match_ground, parse_detail, parse_plan, supported_category,
+    BERLIN, address_key, audit_grounds, inspect, inspect_many, match_ground, parse_detail, parse_plan, supported_category, validate_aliases,
 )
 
 NOW = datetime(2026, 12, 19, 18, 30, tzinfo=BERLIN)
@@ -74,6 +74,64 @@ class PrototypeTests(unittest.TestCase):
         self.assertEqual(report["checked"], 4)
         self.assertEqual(len(report["grounds"]["1"]), 3)
         self.assertEqual(report["review"][0]["assignment"]["status"], "no_venue")
+
+    def test_missing_house_number_and_street_conflicts(self):
+        grounds = [ground("1", "Testplatz", address="Teststraße, 22529 Hamburg"),
+                   ground("2", "Testplatz 2", address="Teststraße 12, 22529 Hamburg"),
+                   ground("3", "Testplatz", address="Teststraße 12, 22528 Hamburg"),
+                   ground("4", "Testplatz", address="Otherstraße 12, 22529 Hamburg")]
+        self.assertEqual(match_ground(parse_detail(detail()), grounds)["ground_id"], "1")
+        self.assertEqual(address_key("Wilsonstraße 74 a-b, 22045 Hamburg"), ("wilsonstrasse", "74ab", "22045"))
+        self.assertEqual(len(audit_grounds(grounds)["without_house_number"]), 1)
+
+    def test_normalized_name_and_surface(self):
+        grounds = [ground("1", "Sportanlage Testplatz Platz 2", ug="Kunstrasen"),
+                   ground("2", "Sportanlage Testplatz Platz 1", ug="Naturrasen")]
+        v = parse_detail(detail("Testplatz Pl. 2"))
+        self.assertEqual(match_ground(v, grounds)["ground_id"], "1")
+        self.assertEqual(match_ground(parse_detail(detail("Testplatz Pl. 2", surface="Rasenplatz")), grounds)["status"], "needs_review")
+        self.assertEqual(match_ground(parse_detail(detail("Testplatz")), grounds)["status"], "needs_review")
+
+    def test_confirmed_alias_and_conflicts(self):
+        grounds = [ground("1", "Testplatz"), ground("2", "Testplatz 2")]
+        item = {"name": "Testplatz 1", "address": "Teststr. 12, 22529 Hamburg", "ground_id": "1"}
+        v = parse_detail(detail("Testplatz 1"))
+        self.assertEqual(match_ground(v, grounds)["status"], "needs_review")
+        aliases = validate_aliases({"version": 1, "aliases": [item]}, grounds)
+        self.assertEqual(match_ground(v, grounds, aliases)["method"], "confirmed_alias")
+        with self.assertRaises(ValueError):
+            validate_aliases({"version": 1, "aliases": [item, {**item, "ground_id": "2"}]}, grounds)
+        with self.assertRaises(ValueError):
+            validate_aliases({"version": 1, "aliases": [{**item, "address": "Otherstr. 12, 22529 Hamburg"}]}, grounds)
+
+    def test_mixed_club_plan(self):
+        good = entry("20.12.2026 - 13:00", "GOOD").replace("| Testliga", "| A-Junioren | Testliga")
+        young = entry("20.12.2026 - 13:00", "YOUNG").replace("| Testliga", "| B-Junioren | Testliga")
+        plan = ('<div id="id-club-matchplan-table"><table><tbody>' + good + young + '</tbody></table></div>').encode()
+        self.assertEqual([x["id"] for x in parse_plan(plan, NOW)], ["GOOD"])
+
+    def test_multiple_plans_deduplicate_and_limit_per_ground(self):
+        rows = [entry(f"{d:02d}.12.2026 - 13:00", f"M{d}") for d in range(20, 28)]
+        p1, p2 = team(*rows[:6]), team(*rows[3:])
+        report = inspect_many([p1, p2], NOW, [ground("1", "Testplatz")], lambda _: detail())
+        self.assertEqual(report["eligible_in_list"], 8)
+        self.assertEqual(report["matched"], 8)
+        self.assertEqual([x["id"] for x in report["grounds"]["1"]], [f"M{d}" for d in range(20, 25)])
+        self.assertFalse(report["complete"])
+
+    def test_conflicting_snapshots(self):
+        p1 = team(entry("20.12.2026 - 13:00", "M"))
+        p2 = team(entry("21.12.2026 - 13:00", "M"))
+        report = inspect_many([p1, p2], NOW, [ground("1", "Testplatz")], lambda _: detail())
+        self.assertEqual(report["matched"], 0)
+        self.assertEqual(report["review"][0]["assignment"]["status"], "conflicting_kickoff")
+
+    def test_conflicting_cancellation(self):
+        p1 = team(entry("20.12.2026 - 13:00", "M"))
+        p2 = team(entry("20.12.2026 - 13:00", "M", "Absetzung"))
+        report = inspect_many([p1, p2], NOW, [ground("1", "Testplatz")], lambda _: detail())
+        self.assertEqual(report["matched"], 0)
+        self.assertEqual(report["review"][0]["assignment"]["status"], "conflicting_status")
 
 
 if __name__ == "__main__":
