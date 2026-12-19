@@ -180,3 +180,9 @@ Nutzungsfreigabe der Quelle, Vereinszuordnungen für weitere Grounds,
 mehrere Stadion-/Platzvarianten und die Vollständigkeit außerhalb des
 begrenzten Suchbereichs. Tests nutzen lokale Fixtures und eine DOM-Testattrappe;
 sie ersetzen keinen produktiven Browser- oder Deployment-Test.
+
+## Ideen für spätere Erweiterungen (noch nicht aktiviert)
+
+- Gängige Pokalwettbewerbe gezielt in der Spielplansuche prüfen: DFB-Pokal, LOTTO Hamburg-Pokal (Herren und Frauen), Holsten-Pokal und HFV-Pokal; insbesondere neutrale Finalspielstätten wie die HFV-Sportschule. Prüfen, welche Pokalspiele die bestehende Vereinssuche schon erfasst.
+- Optional U19/A-Junioren zusätzlich zu Herren und Frauen berücksichtigen, besonders DFB-Nachwuchsliga und DFB-Junioren-Vereinspokal, etwa FC St. Pauli U19 im Hammer Park Stadion. Andere Jugend- und Seniorenklassen zunächst weiterhin ausschließen.
+- Weiterhin nur private, authentifizierte Abfrage auf ausdrücklichen Klick, keine zeitgesteuerten Abfragen oder Hintergrundsuche.
