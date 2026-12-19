@@ -158,6 +158,13 @@ def validate_config(raw):
         if label not in configured_labels or not isinstance(path, str) or not VERIFIED_CLUB_PATH.fullmatch(path):
             raise ValueError("Unzulässige bestätigte Vereinsseite")
         club_id(API_HOST + "/verein/" + path)
+    extra = raw.get("third_verified_club_grounds", [])
+    if not isinstance(extra, list) or any(
+        not isinstance(gid, str) or gid not in active or
+        len({verified[label] for label in candidates.get(gid, []) if label in verified}) != 3
+        or gid in mappings for gid in extra
+    ):
+        raise ValueError("Drei bestätigte Vereinsseiten erforderlich")
     aliases = validate_aliases(raw.get("venue_aliases", {"version":1,"aliases":[]}), grounds)
     return grounds, mappings, aliases
 
@@ -406,6 +413,7 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     labels = config.get("club_candidates", {}).get(gid, [])
     verified = config.get("verified_club_paths", {})
     unresolved = []
+    verified_limit = 3 if gid in config.get("third_verified_club_grounds", []) else MAX_CLUBS
     skipped_fixed = False
     for label in labels:
         if label not in verified:
@@ -414,7 +422,7 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
         url = API_HOST + "/verein/" + verified[label]
         if club_id(url) in {club_id(u) for u in urls}:
             continue
-        if len(urls) >= MAX_CLUBS:
+        if len(urls) >= verified_limit:
             skipped_fixed = True
             continue
         urls.append(url)
