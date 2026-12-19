@@ -108,14 +108,13 @@ def audit_grounds(grounds: list[dict]) -> dict:
 
 
 def supported_category(value: str) -> bool:
-    # FUSSBALL.DE labels regular adult squads "Herren" or "Frauen".
-    # Exact matching excludes e.g. Herren Ü32, Ü40 and all youth categories.
-    return clean(value).casefold() in {"herren", "frauen"}
+    # Regular adult teams and A-Junioren/A-Juniorinnen (U19 age class).
+    return clean(value).casefold() in {"herren", "frauen", "a-junioren", "a-juniorinnen", "u19"}
 
 
 EXCLUDED_TEAM_NAME = re.compile(
-    r"(?<!\w)(?:[a-g]\s*[-.]\s*(?:jun(?:ior(?:en|innen)?|\.)?|jgd\.?|jugend)"
-    r"|u\s*-?\s*(?:1\d|[5-9])|ü\s*-?\s*\d{2}"
+    r"(?<!\w)(?:[b-g]\s*[-.]\s*(?:jun(?:ior(?:en|innen)?|\.)?|jgd\.?|jugend)"
+    r"|u\s*-?\s*(?:1[0-7]|[5-9])|ü\s*-?\s*\d{2}"
     r"|alt[-\s]*senior(?:en|innen)|senior(?:en|innen)|alte\s+herren)(?!\w)", re.I
 )
 

@@ -59,8 +59,8 @@ export function parseReport(raw) {
 export function upcomingMatches(report, groundID, now = Date.now()) {
   const deduped = new Map();
   for (const item of report?.grounds.get(groundID) || []) {
-    // Also protect against stale reports from before the adult-only filter.
-    if (!['herren','frauen'].includes(item.category.trim().toLowerCase())) continue;
+    // Also protect against stale reports from outside the supported age groups.
+    if (!['herren','frauen','a-junioren','a-juniorinnen','u19'].includes(item.category.trim().toLowerCase())) continue;
     if (item.time > now && !deduped.has(item.id)) deduped.set(item.id, item);
   }
   return [...deduped.values()].sort((a, b) => a.time - b.time).slice(0, 5);
@@ -194,16 +194,16 @@ function render() {
   const showing = foundLive || report;
   const message = element('p', 'gh-next-caption');
   if (showing) {
-    message.textContent = (foundLive ? 'Vereinssuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
+    message.textContent = (foundLive ? 'Spielplansuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
       + ', ' + TIME_FORMAT.format(showing.timestamp) + ' Uhr · Nicht vollständig';
   } else if (liveSettings) {
-    message.textContent = 'Herren- und Frauenspiele · Private Suche auf Knopfdruck.';
+    message.textContent = 'Herren, Frauen und U19 · Liga- und Pokalspiele auf Knopfdruck.';
   } else {
     message.textContent = 'Noch keine Spieldaten geladen. Importiere einen lokalen Spielplanbericht.';
   }
   panel.append(message);
   if (liveRequest?.id === ground.id) {
-    const loading = element('p','gh-next-caption','Vereine und Spielpläne werden geprüft …');
+    const loading = element('p','gh-next-caption','Vereinspläne und Pokalspiele werden geprüft …');
     loading.setAttribute('role','status');
     panel.append(loading);
   }
@@ -214,7 +214,7 @@ function render() {
   if (showing) {
     const matches = upcomingMatches(showing, ground.id);
     if (!matches.length) {
-      panel.append(element('p', 'gh-next-caption', foundLive ? 'Keine Spiele in den geprüften Vereinsplänen gefunden. Weitere Spiele sind möglich.' : 'Keine kommenden Spiele in dieser Stichprobe. Das bedeutet nicht, dass hier keine Spiele stattfinden.'));
+      panel.append(element('p', 'gh-next-caption', foundLive ? 'Keine Spiele in den geprüften Spielplänen gefunden. Weitere Spiele sind möglich.' : 'Keine kommenden Spiele in dieser Stichprobe. Das bedeutet nicht, dass hier keine Spiele stattfinden.'));
     } else {
       const list = element('ul', 'gh-next-list');
       for (const match of matches) {

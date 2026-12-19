@@ -16,7 +16,8 @@ from urllib.error import HTTPError
 from lxml import html
 from ground_matches import (
     BERLIN, HOSTS, active_grounds, address_key, by_class, check_url, match_ground,
-    match_id, parse_plan, supported_category, text, validate_aliases, clean, norm,
+    match_id, parse_plan, parse_detail, supported_category, excluded_team_name, CANCELLED,
+    text, validate_aliases, clean, norm,
 )
 
 MAX_CLUBS = 2
@@ -27,6 +28,12 @@ PAGE_SIZE = 10
 HORIZON_DAYS = 63
 DEADLINE_SECONDS = 45
 MAX_TEAMS = 40
+MAX_CUP_WINDOWS = 5
+CUP_WINDOW_DAYS = 14
+MAX_CUP_DETAILS = 6
+CUP_CATEGORIES = "1,3,4,5"
+CALENDAR_PATH = re.compile(r"/matchkalender/-/plz/[0-9]{5}/datum-von/[0-9]{4}-[0-9]{2}-[0-9]{2}/datum-bis/[0-9]{4}-[0-9]{2}-[0-9]{2}/wettkampftyp/8/mannschaftsart/1,3,4,5")
+DETAIL_PATH = re.compile(r"/spiel/[^/]+/-/spiel/[A-Za-z0-9]{10,40}")
 API_HOST = "https://www.fussball.de"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9]{10,40}$")
 GROUND_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -119,6 +126,8 @@ def configured_ground(config, gid):
 def validate_config(raw):
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise ValueError("Ungültige private Ground-Konfiguration")
+    if not isinstance(raw.get("cup_calendar_enabled", False), bool):
+        raise ValueError("Ungültige Pokalsuche-Konfiguration")
     grounds = raw.get("grounds")
     mappings = raw.get("club_urls")
     if not isinstance(grounds, list) or not isinstance(mappings, dict):
@@ -246,6 +255,75 @@ def parse_page(payload: bytes, now: datetime, teams: list[str], start: str, end:
     return fixtures, exclusions, result.get("final") is True
 
 
+def cup_calendar_url(postal: str, start: str, end: str) -> str:
+    first, last = datetime.fromisoformat(start).date(), datetime.fromisoformat(end).date()
+    if (not re.fullmatch(r"[0-9]{5}", postal) or first.isoformat() != start or
+        last.isoformat() != end or not 0 <= (last-first).days < CUP_WINDOW_DAYS):
+        raise ValueError("Unzulässiger Matchkalender-Filter")
+    return f"{API_HOST}/matchkalender/-/plz/{postal}/datum-von/{start}/datum-bis/{end}/wettkampftyp/8/mannschaftsart/{CUP_CATEGORIES}"
+
+
+def parse_cup_calendar(source, postal, start, end, now):
+    """Read only the exact-postcode cup results, with the public filter echoed."""
+    d = html.fromstring(source, parser=html.HTMLParser(encoding="utf-8"))
+    form = d.xpath('//*[@id="matchcalendar"]')
+    if len(form) != 1:
+        raise LookupError("Pokalkalender nicht erkannt")
+    form = form[0]
+    if (form.xpath('.//input[@name="plz"]/@value') != [postal] or
+        form.xpath('.//input[@name="datum-von"]/@data-ng-init') != ["dt='"+start+"'"] or
+        form.xpath('.//input[@name="datum-bis"]/@data-ng-init') != ["dt='"+end+"'"] or
+        form.xpath('.//select[@name="wettkampftyp"]/option[@selected]/@value') != ["8"] or
+        set(form.xpath('.//select[@name="mannschaftsart"]/option[@selected]/@value')) != set(CUP_CATEGORIES.split(","))):
+        raise LookupError("Pokalkalender-Filter nicht bestätigt")
+    tables = d.xpath(f'//*[@id="matchcaltable-{postal}"]//table/tbody')
+    if not tables:
+        empty = d.xpath('//*[@id="matchcaltable-"]//table')
+        if len(empty)==1 and not empty[0].xpath('.//tbody/tr | .//a[contains(@href,"/-/spiel/")]'):
+            return [], {}
+        raise LookupError("Keine bestätigte PLZ-Ergebnistabelle")
+    if len(tables)!=1:
+        raise LookupError("Mehrdeutige PLZ-Ergebnistabelle")
+    found, excluded = {}, {}
+    for row in tables[0].xpath("./tr"):
+        links = row.xpath(f'.//td[{by_class("column-detail")}]/a/@href')
+        if not links:
+            continue
+        url = links[0]
+        try:
+            mid = match_id(url)
+            parsed = urlparse(url)
+            if not DETAIL_PATH.fullmatch(parsed.path) or parsed.query or parsed.fragment:
+                continue
+        except ValueError:
+            continue
+        cats = row.xpath(f'./td[{by_class("column-team")}]')
+        dates = row.xpath(f'./td[{by_class("column-date")}]')
+        comps = row.xpath(f'./td[{by_class("column-league")}]')
+        clubs = row.xpath(f'.//div[{by_class("club-name")}]')
+        if len(cats)!=1 or len(dates)!=1 or len(clubs)!=2 or not supported_category(text(cats[0])):
+            continue
+        if CANCELLED.search(text(row)):
+            excluded[mid] = "cancelled_or_changed"
+            continue
+        stamp = re.search(r"(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))\s*\|\s*(\d{1,2}:\d{2})",text(dates[0]))
+        if not stamp:
+            continue
+        try:
+            fmt = "%d.%m.%Y %H:%M" if len(stamp.group(1))==10 else "%d.%m.%y %H:%M"
+            kickoff = datetime.strptime(" ".join(stamp.groups()),fmt).replace(tzinfo=BERLIN)
+        except ValueError:
+            continue
+        if kickoff<=now or not start<=kickoff.date().isoformat()<=end:
+            continue
+        home,away = map(text,clubs)
+        if not home or not away or excluded_team_name(home) or excluded_team_name(away):
+            continue
+        found[mid] = {"id":mid,"kickoff":kickoff.isoformat(),"home":home,"away":away,
+                      "category":text(cats[0]),"competition":text(comps[0]) if comps else "Pokal","url":url}
+    return sorted(found.values(),key=lambda x:x["kickoff"]), excluded
+
+
 class ClubFetcher:
     def __init__(self):
         self.end = time.monotonic() + DEADLINE_SECONDS
@@ -257,7 +335,9 @@ class ClubFetcher:
         if (parsed.scheme != "https" or parsed.netloc not in HOSTS or not
             (parsed.path.startswith("/verein/") or parsed.path.startswith("/ajax.club.matchplan/") or
              parsed.path.startswith("/ajax.club.matchplan.loadmore/") or
-             re.fullmatch(r"/suche/-/text/[^/]+", parsed.path))):
+             re.fullmatch(r"/suche/-/text/[^/]+", parsed.path) or
+             (not parsed.query and not parsed.fragment and
+              (CALENDAR_PATH.fullmatch(parsed.path) or DETAIL_PATH.fullmatch(parsed.path))))):
             raise ValueError("Nicht zugelassene Quelladresse")
         delay = max(0, 1.5 - (time.monotonic() - self.last))
         if time.monotonic() + delay + 1 >= self.end:
@@ -315,8 +395,9 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
             break
         except (LookupError, ValueError, TypeError):
             warnings.append("Eine Vereinssuche konnte nicht verarbeitet werden")
+    cups_enabled = config.get("cup_calendar_enabled", False)
     if not urls and not labels:
-        warnings.append("Für diesen Ground sind keine Vereinsangaben hinterlegt. Eine gezielte Spielplansuche ist dort noch nicht möglich.")
+        warnings.append("Keine Vereinszuordnung; nur Pokalsuche im Matchkalender." if cups_enabled else "Für diesen Ground sind keine Vereinsangaben hinterlegt. Eine gezielte Spielplansuche ist dort noch nicht möglich.")
     # Search only the selected ground's clubs; never initiate a bulk scan.
     for url in ([] if stopped else urls):
         try:
@@ -356,9 +437,75 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
                 warnings.append("Seitenlimit erreicht; weitere Spiele möglich")
         except StopLookup as err:
             warnings.append(str(err))
+            stopped = True
             break
         except (LookupError,ValueError,TypeError):
             warnings.append("Eine Vereinsseite konnte nicht vollständig verarbeitet werden")
+    # Complement club schedules with exact-postcode cup fixtures, including neutral venues.
+    cup_pages, cup_details, cup_date_to = 0, 0, None
+    if cups_enabled and not stopped:
+        ground = next(g for g in grounds if g["id"] == gid)
+        address = address_key((ground.get("det") or {}).get("adr",""))
+        postal = address[2] if address else None
+        if not postal:
+            warnings.append("Keine eindeutige PLZ für den Pokalkalender")
+        else:
+            for window in range(MAX_CUP_WINDOWS):
+                first = now.date()+timedelta(days=window*CUP_WINDOW_DAYS)
+                last = min(first+timedelta(days=CUP_WINDOW_DAYS-1),now.date()+timedelta(days=HORIZON_DAYS))
+                if first>last:
+                    break
+                try:
+                    first_iso,last_iso = first.isoformat(),last.isoformat()
+                    rows, skipped = parse_cup_calendar(reader(cup_calendar_url(postal,first_iso,last_iso)),postal,first_iso,last_iso,now)
+                    cup_pages += 1
+                    pages += 1
+                    excluded.update(skipped)
+                    limit = False
+                    for fixture in rows:
+                        mid = fixture["id"]
+                        if mid in conflicts or mid in excluded:
+                            continue
+                        old = unique.get(mid)
+                        if old and old["kickoff"] != fixture["kickoff"]:
+                            conflicts.add(mid)
+                            continue
+                        if old and old["venue"]["status"]=="venue_found":
+                            continue
+                        if cup_details >= MAX_CUP_DETAILS:
+                            warnings.append("Pokaldetail-Limit erreicht; weitere Pokalspiele möglich")
+                            limit = True
+                            break
+                        cup_details += 1
+                        try:
+                            venue = parse_detail(reader(fixture["url"]))
+                            if venue["status"]=="cancelled":
+                                excluded[mid]="cancelled_or_changed"
+                                continue
+                            fixture["venue"] = venue
+                            fixture["competition"] = venue.get("competition") or fixture["competition"]
+                            unique[mid] = fixture
+                        except StopLookup:
+                            raise
+                        except (LookupError,ValueError,TypeError):
+                            warnings.append("Ein Pokalspiel konnte nicht vollständig geprüft werden")
+                    if limit:
+                        break
+                    cup_date_to = last_iso
+                    # Once five verified fixtures fall within the scanned interval,
+                    # later cup dates cannot change the top five.
+                    confirmed = sum(1 for mid,f in unique.items() if mid not in excluded and mid not in conflicts
+                        and f["kickoff"][:10]<=last_iso and f["venue"]["status"]=="venue_found"
+                        and f["venue"].get("surface","").lower() not in {"halle","hallenboden"}
+                        and match_ground(f["venue"],grounds,aliases).get("ground_id")==gid)
+                    if confirmed>=5:
+                        break
+                except StopLookup as err:
+                    warnings.append(str(err))
+                    break
+                except (LookupError,ValueError,TypeError):
+                    warnings.append("Pokalkalender konnte nicht vollständig verarbeitet werden")
+                    break
     selected, ambiguous = [], 0
     for mid, fixture in unique.items():
         if mid in conflicts or mid in excluded:
@@ -379,8 +526,8 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
         warnings.append("Widersprüchliche Spielansetzungen zur Prüfung zurückgestellt")
     return {
         "schema_version":1,"checked_at":now.isoformat(),"complete":False,"mode":"live",
-        "scope":"club","grounds":{gid:selected[:5]},"warnings":list(dict.fromkeys(warnings)),
+        "scope":"club-and-cup" if cups_enabled else "club","grounds":{gid:selected[:5]},"warnings":list(dict.fromkeys(warnings)),
         "coverage":{"clubs_configured":len(urls),"clubs_searched":clubs_searched,"club_searches":searches,
-                    "pages":pages,"fixtures":len(unique),"missing_venues":missing_venues,
+                    "pages":pages,"cup_pages":cup_pages,"cup_details":cup_details,"cup_date_to":cup_date_to,"fixtures":len(unique),"missing_venues":missing_venues,
                     "ambiguous":ambiguous,"date_to":end}
     }
