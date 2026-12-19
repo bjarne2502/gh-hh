@@ -1,0 +1,169 @@
+"""Private, explicitly enabled Vercel Hobby function for club-scoped searches."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, build_opener
+from urllib.error import HTTPError
+
+# Vercel's Python runtime packages reachable project files.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from club_live import ClubFetcher, NoRedirect, lookup_ground, validate_config
+
+CACHE_SECONDS = 30 * 60
+MAX_CACHE = 32
+_lock = threading.Lock()
+_cache = {}
+_last_fetch = float("-inf")
+_inflight = False
+
+
+def settings(require_live=True):
+    # Fail closed. A verified account and appropriate permission for the
+    # source are both prerequisites; no public proxy or automatic crawler.
+    if require_live and os.environ.get("GH_LIVE_ENABLED") != "1":
+        return None
+    raw = json.loads(os.environ["GH_MATCH_CONFIG"])
+    validate_config(raw)
+    origin = os.environ.get("GH_FRONTEND_ORIGIN","https://bjarne2502.github.io")
+    if origin not in ("https://bjarne2502.github.io","http://localhost:8000","http://127.0.0.1:8000"):
+        raise ValueError("Invalid frontend origin")
+    uids = set(x.strip() for x in os.environ["GH_ALLOWED_UIDS"].split(",") if x.strip())
+    if not uids:
+        raise ValueError("No allowed accounts")
+    key = os.environ["GH_FIREBASE_WEB_API_KEY"]
+    return raw,origin,uids,key
+
+
+def authorize(header, key, uids, opener=None):
+    if not isinstance(header,str) or not header.startswith("Bearer "):
+        return False
+    token = header[7:]
+    if not 20 <= len(token) <= 8192 or not re.fullmatch(r"[A-Za-z0-9._-]+",token):
+        return False
+    # Firebase's authenticated getAccountInfo endpoint validates the ID
+    # token; the API key must be from the existing Firebase project.
+    # No service-account key in Vercel and no JWT payload-only checks.
+    body = json.dumps({"idToken":token}).encode()
+    url = "https://identitytoolkit.googleapis.com/v1/accounts:lookup?" + urlencode({"key":key})
+    req = Request(url,data=body,headers={"Content-Type":"application/json"},method="POST")
+    try:
+        with (opener or build_opener(NoRedirect())).open(req, timeout=6) as reply:
+            result = json.loads(reply.read(200_001))
+        users = result.get("users") or []
+        return len(users)==1 and users[0].get("localId") in uids and users[0].get("disabled") is not True
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
+
+
+def fetch_or_cache(gid, config, reader_factory=ClubFetcher):
+    global _last_fetch,_inflight
+    now = time.monotonic()
+    with _lock:
+        item = _cache.get(gid)
+        if item and now-item[0] < CACHE_SECONDS:
+            return 200,{**item[1],"cached":True}
+        if _inflight or now-_last_fetch < 5:
+            return 429,{"error":"Bitte kurz warten und erneut versuchen."}
+        _inflight = True
+        _last_fetch = now
+    try:
+        result = lookup_ground(gid,config,reader_factory().get)
+        # Cache only successful page reads; total upstream failures remain
+        # retryable. Results, including partial ones, always say incomplete.
+        if result["coverage"]["pages"]:
+            with _lock:
+                _cache[gid] = (time.monotonic(),result)
+                while len(_cache)>MAX_CACHE:
+                    del _cache[min(_cache,key=lambda k:_cache[k][0])]
+        return 200,{**result,"cached":False}
+    finally:
+        with _lock:
+            _inflight = False
+
+
+class handler(BaseHTTPRequestHandler):
+    def _reply(self,status,body=None,origin=None):
+        self.send_response(status)
+        self.send_header("Content-Type","application/json; charset=utf-8")
+        self.send_header("Cache-Control","private, no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Robots-Tag","noindex, nofollow, noarchive")
+        self.send_header("Vary","Origin")
+        if origin:
+            self.send_header("Access-Control-Allow-Origin",origin)
+            self.send_header("Access-Control-Allow-Methods","GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers","Authorization")
+            self.send_header("Access-Control-Max-Age","600")
+        self.end_headers()
+        if body is not None:
+            self.wfile.write(json.dumps(body,ensure_ascii=False).encode("utf-8"))
+
+    def _config(self, require_live=True):
+        try:
+            return settings(require_live=require_live)
+        except (ValueError,KeyError,TypeError):
+            return None
+
+    def _query(self):
+        params=parse_qs(urlparse(self.path).query,strict_parsing=True)
+        gid=params["ground"][0]
+        if len(params["ground"])!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",gid):
+            raise ValueError("Invalid ground")
+        if set(params)=={"ground"}:
+            return gid,False
+        if set(params)=={"ground","check"} and params["check"]==["1"]:
+            return gid,True
+        raise ValueError("Invalid query")
+
+    def do_OPTIONS(self):
+        try:
+            _,check=self._query()
+        except (ValueError,KeyError,IndexError):
+            return self._reply(400,{"error":"Ungültige Anfrage."})
+        s=self._config(require_live=not check)
+        if not s:
+            return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet."})
+        origin=self.headers.get("Origin")
+        if origin != s[1]:
+            return self._reply(403,{"error":"Nicht zugelassener Ursprung."})
+        return self._reply(204,origin=origin)
+
+    def do_GET(self):
+        try:
+            gid,check=self._query()
+        except (ValueError,KeyError,IndexError):
+            return self._reply(400,{"error":"Ungültige Ground-ID."})
+        s=self._config(require_live=not check)
+        if not s:
+            return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet."})
+        config,origin,uids,key=s
+        if self.headers.get("Origin") != origin:
+            return self._reply(403,{"error":"Nicht zugelassener Ursprung."})
+        # Origin is a browser protection, not authentication.
+        if not authorize(self.headers.get("Authorization"),key,uids):
+            return self._reply(401,{"error":"Anmeldung erforderlich oder Konto nicht freigegeben."},origin)
+        if check:
+            # Explicit, authenticated preflight: does not call the match-data
+            # source, expose account identifiers or return private ground data.
+            return self._reply(200,{"schema_version":1,"mode":"connection-check",
+                "authenticated":True,"live_enabled":os.environ.get("GH_LIVE_ENABLED")=="1",
+                "ground_configured":gid in config["club_urls"]},origin)
+        if gid not in config["club_urls"]:
+            return self._reply(404,{"error":"Für diesen Ground fehlt noch eine bestätigte Vereinszuordnung."},origin)
+        try:
+            status,body=fetch_or_cache(gid,config)
+            return self._reply(status,body,origin)
+        except Exception:
+            # Do not log account tokens, environment variables, or private data.
+            return self._reply(502,{"error":"Spielplansuche vorübergehend nicht verfügbar."},origin)
+
+    def log_message(self,*args):
+        pass
