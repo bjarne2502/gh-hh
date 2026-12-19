@@ -1,12 +1,14 @@
 """Private, explicitly enabled Vercel Hobby function for club-scoped searches."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -25,6 +27,7 @@ _last_fetch = float("-inf")
 _inflight = False
 _test_attempts = set()
 MAX_TEST_WINDOW = 30 * 60
+MAX_CONFIG_BYTES = 512 * 1024
 
 
 def private_test_active(gid, now=None):
@@ -43,12 +46,34 @@ def live_allowed(gid):
     return os.environ.get("GH_LIVE_ENABLED")=="1" or private_test_active(gid)
 
 
+def decode_match_config(value):
+    """Keep the private configuration below Vercel's combined env size limit.
+
+    The legacy JSON format remains supported; compressed values are bounded,
+    validated and never written to logs or returned to the frontend.
+    """
+    if not isinstance(value, str) or len(value) > MAX_CONFIG_BYTES:
+        raise ValueError("Invalid match configuration size")
+    if not value.startswith("zlib64:"):
+        return json.loads(value)
+    try:
+        compressed = base64.b64decode(value[len("zlib64:"):], validate=True)
+        decoder = zlib.decompressobj()
+        payload = decoder.decompress(compressed, MAX_CONFIG_BYTES + 1)
+        if (len(payload) > MAX_CONFIG_BYTES or not decoder.eof or
+                decoder.unused_data or decoder.unconsumed_tail):
+            raise ValueError("Invalid compressed match configuration")
+        return json.loads(payload)
+    except (ValueError, zlib.error):
+        raise ValueError("Invalid compressed match configuration") from None
+
+
 def settings(require_live=True, gid=None):
     # Fail closed. A verified account and appropriate permission for the
     # source are both prerequisites; no public proxy or automatic crawler.
     if require_live and not live_allowed(gid):
         return None
-    raw = json.loads(os.environ["GH_MATCH_CONFIG"])
+    raw = decode_match_config(os.environ["GH_MATCH_CONFIG"])
     validate_config(raw)
     origin = os.environ.get("GH_FRONTEND_ORIGIN","https://bjarne2502.github.io")
     if origin not in ("https://bjarne2502.github.io","http://localhost:8000","http://127.0.0.1:8000"):
