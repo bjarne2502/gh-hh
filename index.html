@@ -105,16 +105,16 @@ main{max-width:1240px;margin:0 auto;padding:16px 16px 30px}
 .tabs button.on{background:var(--ink);border-color:var(--ink);color:var(--onink);font-weight:600}
 .tabs label{font-size:14px;color:var(--mut);display:flex;align-items:center;gap:6px;margin-left:4px}
 .tabs input{accent-color:var(--ok);width:18px;height:18px}
-.item{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:10px 14px;margin-bottom:8px;border:1px solid var(--line);cursor:pointer}
+.item{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:10px;padding:6px 10px;margin-bottom:5px;border:1px solid var(--line);cursor:pointer}
 .item .t{flex:1;min-width:0}
-.item b{display:block;font-size:16px;font-weight:600}
-.item small{color:var(--mut);font-size:13px}
-.tick{width:34px;height:34px;border-radius:50%;border:2px solid var(--stl);flex:0 0 auto;display:grid;place-items:center;background:var(--bg)}
+.item b{display:block;font-size:14.5px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item small{display:block;color:var(--mut);font-size:12px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tick{width:24px;height:24px;border-radius:50%;border:2px solid var(--stl);flex:0 0 auto;display:grid;place-items:center;background:var(--bg)}
 .item.ok .tick{background:var(--ok);border-color:var(--ok)}
-.item.ok .tick::after{content:"";width:8px;height:14px;border:solid #fff;border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}
-.grp{font-family:"Barlow Condensed",sans-serif;font-weight:700;font-size:24px;margin:20px 2px 8px}
+.item.ok .tick::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1.5px) rotate(45deg)}
+.grp{font-family:"Barlow Condensed",sans-serif;font-weight:700;font-size:20px;margin:12px 2px 5px}
 .more{width:100%;min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:600}
-#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:0 12px;align-items:start}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:0 8px;align-items:start}
 #list .grp,#list .more{grid-column:1/-1}
 .set{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}
 .set h3{font-size:14px;color:var(--mut);font-weight:600;margin:0 0 8px}
@@ -208,7 +208,6 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 
 <main>
   <div id="list"></div>
-  <p><button id="imp" class="btn ghost" hidden style="width:100%"></button></p>
   <p id="adm" hidden><label class="btn ghost" style="display:block;text-align:center;cursor:pointer">Daten aktualisieren (JSON hochladen)<input type="file" id="fUp" accept=".json,application/json" hidden></label><span class="msg" id="aMsg"></span></p>
 </main>
 <main style="padding-top:0"><div class="set"><h3>Darstellung</h3>
@@ -570,7 +569,7 @@ $('#fp').addEventListener('change',e=>{
 $('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'no',club:'all',kap:0,fl:false,q:''});F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyFilters()};
 $('#resZ').onclick=()=>{const pts=S.filter(passes).map(s=>s.ll);if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:15});$('#map').scrollIntoView({behavior:'smooth',block:'center'})};
 function item(s){const v=visits[s.id];
-  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${s.v.length?s.v.map(esc).join(', ')+' · ':''}${esc(s.st)}${v&&v.d?' · '+fmtD(v.d):''}${v&&v.g&&v.g.length&&(v.g[0].home||v.g[0].away)?' · '+esc(gameLine(v.g[0]))+(v.g.length>1?' (+'+(v.g.length-1)+')':''):''}</small></div><div class="tick" title="Ground öffnen"></div></div>`}
+  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${esc(s.st)}${s.v.length?' · '+s.v.map(esc).join(', '):''}${v&&v.d?' · '+fmtD(v.d):''}${v&&v.g&&v.g.length&&(v.g[0].home||v.g[0].away)?' · '+esc(gameLine(v.g[0]))+(v.g.length>1?' (+'+(v.g.length-1)+')':''):''}</small></div><div class="tick" title="Ground öffnen"></div></div>`}
 function renderList(){
   const L_=S.filter(passes).sort((a,b)=>a.n.localeCompare(b.n,'de'));
   let h='';
@@ -590,9 +589,6 @@ function refresh(){
   $('#nGm').textContent=Object.values(visits).reduce((n,x)=>n+((x&&x.g)?x.g.length:0),0);
   applyFilters();
   if(active)open(active);
-  const X=S.filter(s=>s.kx&&!visits[s.id]);
-  $('#imp').hidden=!X.length;$('#imp').textContent=`Meine ${X.length} Europlan-Kreuze als besucht übernehmen`;
-  $('#imp').onclick=async()=>{for(const s of X)await saveVisit(s.id,{d:null,src:'europlan'},true);refresh()};
 }
 function setData(grounds){S=grounds.filter(g=>g.url);buildSuggest();buildFilters();drawMarkers();refresh()}
 applyTheme();
