@@ -513,7 +513,9 @@ $('#sR').addEventListener('click',e=>{
 
 /* ---------------- Liste ---------------- */
 let limit=60;
-const F={st:'all',bz:new Set(),ab:'no',club:'all',ug:new Set(),kap:0,lvl:new Set(),fl:false,q:'',grp:false};
+const F={st:'all',bz:new Set(),ab:'no',club:'all',ug:new Set(),kap:0,lvl:new Set(),fl:false,q:'',grp:false,hv:false};
+let _dv=null,_dS=null,_ds=null;
+const doneSt=()=>{if(_dv!==visits||_dS!==S){_dv=visits;_dS=S;_ds=new Set(S.filter(s=>visits[s.id]).map(s=>s.st))}return _ds};
 const LG=[['a','Bis Regionalliga',n=>n<=4],['b','Oberliga',n=>n===5],['c','Verbands-/Landesliga',n=>n>=6&&n<=7],['d','Bezirksliga und tiefer',n=>n>=8]];
 const lvls=s=>((s.det&&s.det.vereine)||[]).map(v=>v.lvl).filter(x=>x!=null);
 const kapN=s=>+String(s.kap||'').replace(/\./g,'')||0;
@@ -521,6 +523,7 @@ const hasFl=s=>/^\s*ja/i.test((s.det&&s.det.daten&&s.det.daten['Flutlicht vorhan
 function passes(s){
   const v=!!visits[s.id];
   if(F.st==='open'&&v||F.st==='done'&&!v)return false;
+  if(F.hv&&!v&&doneSt().has(s.st))return false;
   if(F.bz.size&&!F.bz.has(s.b))return false;
   if(F.ab==='no'&&s.ab||F.ab==='only'&&!s.ab)return false;
   if(F.club==='with'&&!s.v.length||F.club==='without'&&s.v.length)return false;
@@ -531,14 +534,15 @@ function passes(s){
   if(F.q&&!(s.n+' '+s.v.join(' ')+' '+s.st).toLowerCase().includes(F.q))return false;
   return true;
 }
-const nFilters=()=>(F.bz.size?1:0)+(F.ab!=='no'?1:0)+(F.club!=='all'?1:0)+(F.ug.size?1:0)+(F.kap?1:0)+(F.lvl.size?1:0)+(F.fl?1:0)+(F.grp?0:0);
+const nFilters=()=>(F.bz.size?1:0)+(F.ab!=='no'?1:0)+(F.club!=='all'?1:0)+(F.ug.size?1:0)+(F.kap?1:0)+(F.lvl.size?1:0)+(F.fl?1:0)+(F.hv?1:0);
 function chipRow(k,items){return `<div class="tabs">${items.map(([v,l,on])=>`<button data-k="${k}" data-v="${esc(v)}" class="${on?'on':''}">${esc(l)}</button>`).join('')}</div>`}
 function buildFilters(){
   const bzs=[...new Set(S.map(s=>s.b))].sort((a,b)=>a.localeCompare(b,'de'));
   const ugs=[...new Set(S.map(s=>s.ug||'unbekannt'))].sort((a,b)=>a.localeCompare(b,'de'));
   const anyL=S.some(s=>lvls(s).length),anyFl=S.some(s=>s.det&&s.det.daten&&s.det.daten['Flutlicht vorhanden']);
   $('#fp').innerHTML=
-   `<div class="fl">Bestand</div>`+chipRow('ab',[['no','Nur bestehende',F.ab==='no'],['yes','Auch abgerissene',F.ab==='yes'],['only','Nur abgerissene',F.ab==='only']])
+   `<label class="ck"><input type="checkbox" id="fHv"${F.hv?' checked':''}> Unbesuchte Grounds in Stadtteilen mit Besuch ausblenden</label>`
+  +`<div class="fl">Bestand</div>`+chipRow('ab',[['no','Nur bestehende',F.ab==='no'],['yes','Auch abgerissene',F.ab==='yes'],['only','Nur abgerissene',F.ab==='only']])
   +`<div class="fl">Verein</div>`+chipRow('club',[['all','Alle',F.club==='all'],['with','Mit Verein',F.club==='with'],['without','Ohne Verein',F.club==='without']])
   +`<div class="fl">Bezirk</div>`+chipRow('bz',bzs.map(b=>[b,b,F.bz.has(b)]))
   +(anyL?`<div class="fl">Ligaebene des Vereins</div>`+chipRow('lvl',LG.map(([k,l])=>[k,l,F.lvl.has(k)])):'')
@@ -565,9 +569,10 @@ $('#fp').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b
 $('#fp').addEventListener('change',e=>{
   if(e.target.id==='fKap')F.kap=+e.target.value;
   if(e.target.id==='fFl')F.fl=e.target.checked;
+  if(e.target.id==='fHv')F.hv=e.target.checked;
   if(e.target.id==='fGrp')F.grp=e.target.checked;
   applyFilters()});
-$('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'no',club:'all',kap:0,fl:false,q:''});F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyFilters()};
+$('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'no',club:'all',kap:0,fl:false,hv:false,q:''});F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyFilters()};
 $('#resZ').onclick=()=>{const pts=S.filter(passes).map(s=>s.ll);if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:15});$('#map').scrollIntoView({behavior:'smooth',block:'center'})};
 function item(s){const v=visits[s.id];
   return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${esc(s.st)}${s.v.length?' · '+s.v.map(esc).join(', '):''}${v&&v.d?' · '+fmtD(v.d):''}${v&&v.g&&v.g.length&&(v.g[0].home||v.g[0].away)?' · '+esc(gameLine(v.g[0]))+(v.g.length>1?' (+'+(v.g.length-1)+')':''):''}</small></div><div class="tick" title="Ground öffnen"></div></div>`}
