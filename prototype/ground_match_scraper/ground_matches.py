@@ -222,6 +222,28 @@ def parse_detail(source: bytes) -> dict:
             "competition": text(competition[0]) if competition else ""}
 
 
+_ROMAN_PITCH = {s: i for i, s in enumerate(
+    ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"), 1)}
+
+
+def numbered_pitch(name, address):
+    """Recognize only a final, separate pitch number, keeping the facility."""
+    label = clean(name).upper()
+    m = re.fullmatch(r"(.+?)(?:\s+(?:PLATZ|PL\.)\s*|\s*/\s*|\s+)([1-9][0-9]?|[IVX]+)", label)
+    if not m:
+        return None
+    base, number = m.groups()
+    ordinal = int(number) if number.isdigit() else _ROMAN_PITCH.get(number)
+    stem = name_key(base)
+    if not ordinal or not stem or stem in ("platz", "sportplatz", "rasen", "kunstrasen"):
+        return None
+    # A street plus its own house number is not a numbered pitch.
+    if stem == address[0] and number.isdigit() and label == base + " " + number and (
+            not address[1] or re.match(r"^\d+", address[1]).group() == number):
+        return None
+    return stem, ordinal
+
+
 def validate_aliases(data: dict, grounds: list[dict]) -> dict:
     if data.get("version") != 1 or not isinstance(data.get("aliases"), list):
         raise ValueError("Aliasdatei braucht version: 1 und aliases-Liste")
@@ -263,6 +285,13 @@ def validate_aliases(data: dict, grounds: list[dict]) -> dict:
                 m=re.search(r"(?:\bplatz\s*|\bpl\.\s*|\bkunstrasen\s*|\brasen\s*|\s)([0-9]{1,2})\b",name,re.I)
                 return int(m.group(1)) if m else None
             src_num,dst_num=pitch_num(alias["name"]),pitch_num(ground["n"])
+            # Direction is an explicit part of the reviewed pitch identity.
+            direction = re.search(r"/(oben|unten)$", alias["name"], re.I)
+            if direction and dst_num is None and src_num is not None:
+                if (src_num != {"oben": 1, "unten": 2}[direction[1].lower()] or
+                        not ground["n"].lower().endswith(" - " + direction[1].lower())):
+                    raise ValueError("Widersprüchliche Platzlage")
+                dst_num = src_num
             if ((src_num is not None and dst_num is not None and src_num!=dst_num) or
                 (src_num is not None and dst_num is None and src_num!=1) or
                 (src_num is None and dst_num is not None)):
@@ -287,6 +316,9 @@ def validate_aliases(data: dict, grounds: list[dict]) -> dict:
             raise ValueError("Rasen-Variante nur für bestätigten Hybridrasen zulässig")
         source_key = (norm(alias["name"]), key)
         mapping = {"ground_id":ground["id"],"address_variant":address_variant,"grass_variant":grass_variant}
+        pitch = numbered_pitch(alias["name"], key)
+        if pitch:
+            mapping["pitch"] = pitch
         if source_surface is not None:
             mapping["source_surface"]=source_surface
         if source_key in result and result[source_key] != mapping:
@@ -334,6 +366,24 @@ def match_ground(venue: dict, grounds: list[dict], aliases: dict | None = None) 
                 candidates.append(g)
         reason = "alias_surface_or_address_conflict"
     else:
+        # Only extend explicitly numbered identities. Keep all competing
+        # IDs until uniqueness is known, including reviewed source labels.
+        pitch = numbered_pitch(venue.get("name", ""), key)
+        surface = surface_key(venue.get("surface") or "")
+        if pitch and surface:
+            ids = {g["id"] for g in candidates
+                   if address_key(g["det"]["adr"]) == key and
+                   numbered_pitch(g["n"], key) == pitch}
+            for (_, address), mapping in (aliases or {}).items():
+                if address == key and isinstance(mapping, dict) and mapping.get("pitch") == pitch:
+                    ids.add(mapping["ground_id"])
+            if len(ids) == 1:
+                selected = next((g for g in active if g["id"] in ids), None)
+                if selected and surface_key(selected.get("ug") or "") == surface:
+                    return result(selected, "numbered_pitch")
+            if len(ids) > 1:
+                return {"status": "needs_review", "reason": "conflicting_pitch_numbers",
+                        "candidates": [{"id": gid} for gid in sorted(ids)]}
         if not candidates:
             return {"status": "no_address_match"}
         exact = [g for g in candidates if norm(g["n"]) == norm(venue["name"])]
