@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Groundhopping Hamburg</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--red:#d6001c;--ink:#1d2430;--mut:#6b7480;--bg:#f4f5f7;--ok:#0a8f4e;--okl:#bfe8cf}
+*{box-sizing:border-box}
+html,body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{position:sticky;top:0;z-index:1001;background:#fff;border-bottom:1px solid #e3e6ea;padding:10px 14px 8px}
+.top{display:flex;align-items:center;gap:8px}
+h1{margin:0;font-size:18px;flex:1}
+h1 span{color:var(--red)}
+#who{font-size:12px;color:var(--mut);text-align:right}
+#who button{border:0;background:none;color:var(--mut);text-decoration:underline;font-size:12px;padding:0}
+.stats{display:flex;gap:8px;margin-top:8px}
+.stat{flex:1;background:var(--bg);border-radius:10px;padding:6px 10px}
+.stat b{font-size:18px}
+.stat small{display:block;color:var(--mut);font-size:11px}
+.bar{height:4px;background:#e3e6ea;border-radius:2px;margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok);width:0;transition:width .3s}
+#map{height:62vh;min-height:320px;background:#e8ecef}
+main{padding:12px 14px 30px}
+#q{width:100%;border:1px solid #d5d9df;border-radius:10px;padding:10px 12px;font-size:15px;margin-bottom:8px;font-family:inherit}
+.tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.tabs button{border:1px solid #d5d9df;background:#fff;border-radius:999px;padding:6px 12px;font-size:13px;color:var(--ink)}
+.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.item{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;border:1px solid #e8eaee}
+.item .t{flex:1;min-width:0}
+.item b{display:block;font-size:15px}
+.item small{color:var(--mut);font-size:12px}
+.tick{width:30px;height:30px;border-radius:50%;border:2px solid #c9ced5;flex:0 0 auto;display:grid;place-items:center;background:#fff}
+.item.ok .tick{background:var(--ok);border-color:var(--ok)}
+.item.ok .tick::after{content:"";width:8px;height:14px;border:solid #fff;border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}
+.grp{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--mut);margin:14px 2px 6px}
+.more{width:100%;border:1px solid #d5d9df;background:#fff;border-radius:10px;padding:10px;font-size:14px}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:1002;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.15);padding:14px 16px calc(16px + env(safe-area-inset-bottom));transform:translateY(110%);transition:transform .25s;max-width:640px;margin:0 auto}
+#sheet.open{transform:none}
+#sheet h2{margin:0 28px 2px 0;font-size:19px}
+#sheet .meta{color:var(--mut);font-size:13px;margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.chip{background:var(--bg);border-radius:999px;padding:4px 10px;font-size:13px;color:var(--ink);text-decoration:none}
+#sheet .x{position:absolute;right:12px;top:10px;border:0;background:none;font-size:22px;color:var(--mut)}
+.row{display:flex;gap:8px;align-items:center}
+.btn{flex:1;border:0;border-radius:12px;padding:12px;font-size:15px;font-weight:600;background:var(--red);color:#fff;font-family:inherit}
+.btn.ok{background:var(--ok)}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid #d5d9df}
+input[type=date],input[type=email],input[type=password]{border:1px solid #d5d9df;border-radius:10px;padding:10px;font-size:15px;font-family:inherit}
+footer{color:var(--mut);font-size:11px;padding:0 14px 30px}
+.gate{position:fixed;inset:0;z-index:2000;background:var(--bg);display:none;overflow:auto}
+.gate.show{display:block}
+.card{max-width:420px;margin:40px auto;background:#fff;border-radius:16px;padding:22px;border:1px solid #e3e6ea}
+.card h2{margin:0 0 6px;font-size:20px}
+.card p{color:var(--mut);font-size:14px;line-height:1.45}
+.card form{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.msg{color:var(--red);font-size:13px;min-height:1em}
+pre{background:#1d2430;color:#e8ecef;border-radius:10px;padding:12px;font-size:12px;overflow:auto;white-space:pre}
+.leaflet-container{font-family:inherit}
+</style>
+</head>
+<body>
+
+<div class="gate" id="gLogin">
+  <div class="card">
+    <h2>Groundhopping <span style="color:var(--red)">Hamburg</span></h2>
+    <p>Melde dich mit demselben Konto an wie bei der Hamburg-Abhak-App.</p>
+    <button class="btn" id="bGoogle" style="width:100%">Mit Google anmelden</button>
+    <form id="fMail">
+      <input type="email" id="em" placeholder="E-Mail" autocomplete="username" required>
+      <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password" required>
+      <button class="btn ghost" type="submit">Mit E-Mail anmelden</button>
+    </form>
+    <div class="msg" id="lMsg"></div>
+  </div>
+</div>
+
+<div class="gate" id="gSetup">
+  <div class="card" style="max-width:560px">
+    <h2>Grounddaten einrichten</h2>
+    <p id="sTxt"></p>
+    <div id="sRules">
+      <p><b>1.</b> Firebase-Konsole → Projekt <i>hamburg-abhaken</i> → Firestore Database → Regeln. Füge diese beiden Blöcke innerhalb von <code>match /databases/{database}/documents { … }</code> ein und klick auf „Veröffentlichen“:</p>
+      <pre id="rules"></pre>
+      <p><b>2.</b> Lade danach hier die Datei <code>grounds-hamburg.json</code> hoch:</p>
+    </div>
+    <input type="file" id="fIn" accept=".json,application/json">
+    <div class="msg" id="sMsg"></div>
+    <p style="margin-top:14px"><button class="btn ghost" id="bRe" style="width:100%">Erneut prüfen</button></p>
+  </div>
+</div>
+
+<header>
+  <div class="top">
+    <h1>Groundhopping <span>Hamburg</span></h1>
+    <div id="who"></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="sG">0</b> / <span id="tG">0</span><small>Grounds besucht</small><div class="bar"><i id="bG"></i></div></div>
+    <div class="stat"><b id="sS">0</b> / <span id="tS">0</span><small>Stadtteile mit Ground</small><div class="bar"><i id="bS"></i></div></div>
+  </div>
+</header>
+
+<div id="map"></div>
+
+<main>
+  <input id="q" type="search" placeholder="Ground, Verein oder Stadtteil suchen">
+  <div class="tabs">
+    <button data-m="all" class="on">Alle</button>
+    <button data-m="open">Offen</button>
+    <button data-m="done">Besucht</button>
+    <button data-m="bz">Nach Bezirk</button>
+    <button data-m="club">Mit Verein</button>
+  </div>
+  <div id="list"></div>
+  <p><button id="imp" class="btn ghost" hidden style="width:100%"></button></p>
+</main>
+<footer>Karte © OpenStreetMap-Mitwirkende · Grounddaten nur für angemeldete Nutzer · <span id="sync">–</span></footer>
+
+<div id="sheet" role="dialog">
+  <button class="x" id="sx" aria-label="Schließen">×</button>
+  <h2 id="sN"></h2>
+  <div class="meta" id="sM"></div>
+  <div class="chips" id="sC"></div>
+  <div class="row" id="sR"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script type="module">
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA50K0303f4EMcJXRtAq0B_DQW_CZ_VhU4",
+  authDomain: "hamburg-abhaken.firebaseapp.com",
+  projectId: "hamburg-abhaken",
+  storageBucket: "hamburg-abhaken.firebasestorage.app",
+  messagingSenderId: "249135371861",
+  appId: "1:249135371861:web:22ca5bd21def62852326dc"
+};
+const DATA_DOC=['gh_data','hamburg'], PROG_COL='gh_progress';
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtD=d=>{if(!d)return'';const[y,m,t]=d.split('-');return `${+t}.${+m}.${y}`};
+const today=()=>new Date().toISOString().slice(0,10);
+
+/* ---------------- Karte ---------------- */
+const map=L.map('map',{preferCanvas:true,zoomControl:true}).setView([53.56,10.0],11);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+let stLayer=null,bzLayer=null;const stByName={};
+Promise.all([fetch('stadtteile.geojson').then(r=>r.json()),fetch('bezirke.geojson').then(r=>r.json())]).then(([st,bz])=>{
+  stLayer=L.geoJSON(st,{style:()=>({color:'#5b6573',weight:.8,fillOpacity:0,interactive:false}),onEachFeature:(f,l)=>{stByName[f.properties.n]=l}}).addTo(map);
+  bzLayer=L.geoJSON(bz,{style:{color:'#1d2430',weight:2.2,fill:false,interactive:false}}).addTo(map);
+  map.fitBounds(bzLayer.getBounds(),{padding:[6,6]});
+  paintStadtteile();
+});
+
+/* ---------------- Zustand ---------------- */
+let S=[], visits={}, active=null, saveVisit=null, removeVisit=null;
+const markers={};
+function paintStadtteile(){
+  const has=new Set(S.map(s=>s.st)), done=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)), sel=active&&S.find(s=>s.id===active)?.st;
+  for(const n in stByName){
+    const l=stByName[n];
+    l.setStyle(n===sel?{fillColor:'#ffcf66',fillOpacity:.35}:done.has(n)?{fillColor:'#0a8f4e',fillOpacity:.22}:has.has(n)?{fillColor:'#5b6573',fillOpacity:.06}:{fillOpacity:0});
+  }
+}
+function styleFor(s){const ok=!!visits[s.id],act=active===s.id;
+  return {radius:act?9:(ok?7:6),color:act?'#f0a000':(ok?'#fff':'#d6001c'),weight:act?3.5:2,fillColor:ok?'#0a8f4e':(s.v.length?'#ffd0d6':'#fff'),fillOpacity:1};}
+function drawMarkers(){
+  for(const id in markers){markers[id].remove();delete markers[id]}
+  const ordered=[...S].sort((a,b)=>(!!visits[a.id])-(!!visits[b.id]));
+  for(const s of ordered){
+    const m=L.circleMarker(s.ll,{...styleFor(s),bubblingMouseEvents:false}).addTo(map);
+    m.bindTooltip(s.n,{direction:'top',offset:[0,-6]});
+    m.on('click',()=>open(s.id));markers[s.id]=m;
+  }
+}
+function restyle(){for(const s of S){const m=markers[s.id];if(m){m.setStyle(styleFor(s));m.setRadius(styleFor(s).radius);if(visits[s.id]||active===s.id)m.bringToFront()}}paintStadtteile()}
+
+/* ---------------- Detailblatt ---------------- */
+function open(id){
+  const s=S.find(x=>x.id===id);if(!s)return;active=id;
+  $('#sN').textContent=s.n;
+  $('#sM').textContent=`${s.st} · Bezirk ${s.b}`+(s.approx?' · Position ungefähr':'');
+  $('#sC').innerHTML=(s.v.length?s.v.map(v=>`<span class="chip">⚽ ${esc(v)}</span>`).join(''):'<span class="chip" style="color:var(--mut)">Kein Verein hinterlegt</span>')
+    +(s.kap?`<span class="chip">👥 ${esc(s.kap)}</span>`:'')+(s.ug?`<span class="chip">${esc(s.ug)}</span>`:'')
+    +(s.url?`<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">Europlan ↗</a>`:'')
+    +`<a class="chip" href="https://www.openstreetmap.org/?mlat=${s.ll[0]}&mlon=${s.ll[1]}#map=17/${s.ll[0]}/${s.ll[1]}" target="_blank" rel="noopener">Route ↗</a>`;
+  const v=visits[id];
+  $('#sR').innerHTML=v
+    ?`<button class="btn ok" id="bUn">✓ Besucht${v.d?' am '+fmtD(v.d):''} – zurücknehmen</button>`
+    :`<input type="date" id="dIn" value="${today()}" aria-label="Besuchsdatum"><button class="btn" id="bOk">Als besucht markieren</button>`;
+  if(v)$('#bUn').onclick=()=>removeVisit(id);
+  else $('#bOk').onclick=()=>saveVisit(id,{d:$('#dIn').value||null});
+  $('#sheet').classList.add('open');restyle();
+}
+function close(){active=null;$('#sheet').classList.remove('open');restyle()}
+$('#sx').onclick=close;
+map.on('click',close);
+
+/* ---------------- Liste ---------------- */
+let mode='all',limit=60;
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{mode=b.dataset.m;limit=60;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));renderList()});
+$('#q').addEventListener('input',()=>{limit=60;renderList()});
+function item(s){const v=visits[s.id];
+  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.v.length?s.v.map(esc).join(', ')+' · ':''}${esc(s.st)}${v&&v.d?' · '+fmtD(v.d):''}</small></div><button class="tick" aria-label="${v?'Als nicht besucht markieren':'Als besucht markieren'}"></button></div>`}
+function renderList(){
+  let L_=[...S].sort((a,b)=>a.n.localeCompare(b.n,'de'));
+  if(mode==='open')L_=L_.filter(s=>!visits[s.id]);
+  if(mode==='done')L_=L_.filter(s=>visits[s.id]);
+  if(mode==='club')L_=L_.filter(s=>s.v.length);
+  const q=$('#q').value.trim().toLowerCase();
+  if(q)L_=L_.filter(s=>(s.n+' '+s.v.join(' ')+' '+s.st).toLowerCase().includes(q));
+  let h='';
+  if(mode==='bz'){const by={};L_.forEach(s=>(by[s.b]=by[s.b]||[]).push(s));
+    for(const b of Object.keys(by).sort((a,c)=>a.localeCompare(c,'de'))){const n=by[b].filter(s=>visits[s.id]).length;h+=`<div class="grp">${esc(b)} · ${n}/${by[b].length}</div>`+by[b].map(item).join('')}}
+  else{h=L_.slice(0,limit).map(item).join('')||'<p style="color:var(--mut)">Nichts gefunden.</p>';
+    if(L_.length>limit)h+=`<button class="more" id="more">Weitere ${L_.length-limit} anzeigen</button>`}
+  $('#list').innerHTML=h;
+  $('#more')?.addEventListener('click',()=>{limit+=100;renderList()});
+  $('#list').querySelectorAll('.item').forEach(el=>el.onclick=e=>{const id=el.dataset.id;
+    if(e.target.closest('.tick')){visits[id]?removeVisit(id):saveVisit(id,{d:today()});return}
+    open(id);const s=S.find(x=>x.id===id);map.setView(s.ll,16);$('#map').scrollIntoView({behavior:'smooth'})});
+}
+function refresh(){
+  const nG=S.filter(s=>visits[s.id]).length,all=new Set(S.map(s=>s.st)),nS=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)).size;
+  $('#sG').textContent=nG;$('#tG').textContent=S.length;$('#bG').style.width=(S.length?100*nG/S.length:0)+'%';
+  $('#sS').textContent=nS;$('#tS').textContent=all.size;$('#bS').style.width=(all.size?100*nS/all.size:0)+'%';
+  restyle();renderList();
+  if(active)open(active);
+  const X=S.filter(s=>s.kx&&!visits[s.id]);
+  $('#imp').hidden=!X.length;$('#imp').textContent=`Meine ${X.length} Europlan-Kreuze als besucht übernehmen`;
+  $('#imp').onclick=async()=>{for(const s of X)await saveVisit(s.id,{d:null,src:'europlan'},true);refresh()};
+}
+function setData(grounds){S=grounds;drawMarkers();refresh()}
+window.__setData=setData; // nur für lokale Vorschau ohne Firebase
+
+/* ---------------- Firebase ---------------- */
+const gate=id=>{document.querySelectorAll('.gate').forEach(g=>g.classList.toggle('show',g.id===id))};
+try{
+  const {initializeApp}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js');
+  const {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithEmailAndPassword,signOut}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
+  const {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,updateDoc,deleteField,onSnapshot,serverTimestamp}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  const app=initializeApp(FIREBASE_CONFIG),auth=getAuth(app);
+  const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+  const setSync=t=>$('#sync').textContent=t;
+
+  $('#bGoogle').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>$('#lMsg').textContent='Anmeldung fehlgeschlagen ('+e.code+')');
+  $('#fMail').onsubmit=e=>{e.preventDefault();signInWithEmailAndPassword(auth,$('#em').value,$('#pw').value).catch(e=>$('#lMsg').textContent='Anmeldung fehlgeschlagen ('+e.code+')')};
+
+  let unsub=null;
+  onAuthStateChanged(auth,async u=>{
+    unsub&&unsub();unsub=null;visits={};
+    if(!u){gate('gLogin');$('#who').innerHTML='';setSync('Nicht angemeldet');return}
+    $('#who').innerHTML=`${esc(u.displayName||u.email||'')}<br><button id="bOut">Abmelden</button>`;
+    $('#bOut').onclick=()=>signOut(auth);
+    const ref=doc(db,PROG_COL,u.uid);
+    saveVisit=async(id,v,quiet)=>{
+      const val={d:v.d||null,ts:Date.now(),...(v.src?{src:v.src}:{})};
+      visits={...visits,[id]:val};if(!quiet)refresh();
+      try{await updateDoc(ref,{['v.'+id]:val,upd:serverTimestamp()})}
+      catch(e){if(e.code==='not-found')await setDoc(ref,{v:{[id]:val},upd:serverTimestamp()},{merge:true});else setSync('Speichern fehlgeschlagen ('+e.code+')')}
+    };
+    removeVisit=async id=>{const c={...visits};delete c[id];visits=c;refresh();
+      try{await updateDoc(ref,{['v.'+id]:deleteField(),upd:serverTimestamp()})}catch(e){setSync('Speichern fehlgeschlagen ('+e.code+')')}};
+    await loadData(u);
+    unsub=onSnapshot(ref,snap=>{visits=(snap.exists()&&snap.data().v)||{};refresh();setSync(snap.metadata.fromCache?'Offline – wird später synchronisiert':'Synchronisiert')},
+      e=>setSync('Fortschritt nicht lesbar ('+e.code+')'));
+  });
+
+  async function loadData(u){
+    let snap=null,err=null;
+    try{snap=await getDoc(doc(db,...DATA_DOC))}catch(e){err=e}
+    if(snap&&snap.exists()&&Array.isArray(snap.data().grounds)){gate(null);setData(snap.data().grounds);return}
+    $('#rules').textContent=
+`match /gh_data/{d} {
+  allow read: if request.auth != null;
+  allow write: if request.auth.uid == "${u.uid}";
+}
+match /gh_progress/{uid} {
+  allow read: if request.auth != null;
+  allow write: if request.auth.uid == uid;
+}`;
+    $('#sTxt').textContent=err?`Die Grounddaten sind noch nicht lesbar (${err.code}). Einmalig einrichten:`:'Es sind noch keine Grounddaten hinterlegt. Einmalig einrichten:';
+    gate('gSetup');
+    $('#bRe').onclick=()=>loadData(u);
+    $('#fIn').onchange=async e=>{
+      const f=e.target.files[0];if(!f)return;$('#sMsg').textContent='Lade hoch …';
+      try{const j=JSON.parse(await f.text());if(!Array.isArray(j.grounds))throw new Error('Datei hat kein Feld „grounds“');
+        await setDoc(doc(db,...DATA_DOC),{grounds:j.grounds,version:j.version||1,upd:serverTimestamp()});
+        $('#sMsg').textContent='';loadData(u)}
+      catch(er){$('#sMsg').textContent='Hochladen fehlgeschlagen: '+(er.code||er.message)}};
+  }
+}catch(e){
+  console.error(e);$('#sync').textContent='Firebase nicht erreichbar';
+}
+</script>
+</body>
+</html>
