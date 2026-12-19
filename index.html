@@ -209,7 +209,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 
 <main>
   <div id="list"></div>
-  <p id="adm" hidden><label class="btn ghost" style="display:block;text-align:center;cursor:pointer">Daten aktualisieren (JSON hochladen)<input type="file" id="fUp" accept=".json,application/json" hidden></label><span class="msg" id="aMsg"></span></p>
+  <p id="adm" hidden><label class="btn ghost" style="display:block;text-align:center;cursor:pointer">Daten aktualisieren (JSON hochladen)<input type="file" id="fUp" accept=".json,application/json" hidden></label><label class="btn ghost" style="display:block;text-align:center;cursor:pointer;margin-top:6px">Spiele importieren (Futbology-JSON)<input type="file" id="fImp" accept=".json,application/json" hidden></label><span class="msg" id="aMsg"></span></p>
 </main>
 <main style="padding-top:0"><div class="set"><h3>Darstellung</h3>
   <div class="seg" id="themeSeg"><button data-t="light">Hell</button><button data-t="dark">Dunkel</button><button data-t="auto">Wie System</button></div></div></main>
@@ -637,6 +637,24 @@ try{
         await setDoc(doc(db,...DATA_DOC),{grounds:j.grounds,version:j.version||1,admin:u.uid,upd:serverTimestamp()});
         $('#aMsg').textContent=`${j.grounds.length} Grounds hochgeladen.`;loadData(u)}
       catch(er){$('#aMsg').textContent='Hochladen fehlgeschlagen: '+(er.code||er.message)}};
+    $('#fImp').onchange=async e=>{
+      const f=e.target.files[0];if(!f)return;$('#aMsg').textContent='Importiere …';
+      try{const j=JSON.parse(await f.text());if(!Array.isArray(j.games))throw new Error('Datei hat kein Feld „games“');
+        const by={};for(const g of j.games)(by[g.gid]=by[g.gid]||[]).push(g);
+        let neu=0,alt=0,nG=0;
+        for(const [id,list] of Object.entries(by)){
+          if(!S.some(s=>s.id===id))continue;
+          const v=visits[id]||{},have=(v.g||[]).slice(),key=g=>[g.d,g.home,g.away].join('|'),keys=new Set(have.map(key));
+          for(const x of list){const g=cleanGame({d:x.d,home:x.home,away:x.away,hg:x.hg,ag:x.ag});if(keys.has(key(g))){alt++;continue}keys.add(key(g));have.push(g);neu++}
+          if(have.length===(v.g||[]).length)continue;
+          have.sort((a,b)=>(a.d||'').localeCompare(b.d||''));
+          const d=[v.d,...have.map(g=>g.d)].filter(Boolean).sort()[0]||null;
+          await saveVisit(id,{d,g:have,ts:v.ts,src:v.src},true);nG++;
+        }
+        refresh();
+        $('#aMsg').textContent=`${neu} Spiele in ${nG} Grounds übernommen, ${alt} waren schon vorhanden.`}
+      catch(er){$('#aMsg').textContent='Import fehlgeschlagen: '+(er.code||er.message)}
+      e.target.value='';};
   }
   async function loadData(u){
     bindUpload(u);
