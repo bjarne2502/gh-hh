@@ -16,10 +16,12 @@ from urllib.error import HTTPError
 from lxml import html
 from ground_matches import (
     BERLIN, HOSTS, active_grounds, address_key, by_class, check_url, match_ground,
-    match_id, parse_plan, supported_category, text, validate_aliases,
+    match_id, parse_plan, supported_category, text, validate_aliases, clean, norm,
 )
 
 MAX_CLUBS = 2
+MAX_SEARCHES = 3
+MAX_CANDIDATES = 6
 MAX_CLUB_PAGES = 4
 PAGE_SIZE = 10
 HORIZON_DAYS = 63
@@ -51,6 +53,69 @@ def club_id(url: str) -> str:
     return m.group(1)
 
 
+def club_label(value: str) -> str:
+    """Extract the base club label from the privately supplied team names."""
+    value = clean(value)
+    if re.match(r"^(?:ehemals|zukünftig|früher|vormals)\b", value, re.I):
+        return ""
+    # Only remove recognized team suffixes, not club identifiers.
+    pattern = r"(?:\s*[-–]\s*(?:Frauen|Herren|Junior(?:en|innen)|Senioren)|\s+(?:diverse|[IVX]{1,5}|U[ -]?\d{1,2}|Ü[ -]?\d{1,2}|[A-G]-Jugend|[A-G]-Jgd\.?|[A-G]-Junior(?:en|innen)))$"
+    while True:
+        base = re.sub(pattern, "", value, flags=re.I).strip()
+        if base == value:
+            break
+        value = base
+    if norm(value) in {"", "hamburg", "diverse", "unbekannt", "keinverein"}:
+        return ""
+    return value if len(value) <= 120 else ""
+
+
+def club_terms(label: str) -> tuple[str, set[str]]:
+    """Compare normalized spellings conservatively, without fuzzy guessing."""
+    base = re.sub(r"\b(?:18|19|20)\d{2}\b", "", label)
+    base = clean(base)
+    # The published club name may omit a standalone Hamburg or a club prefix.
+    short = re.sub(r"^(?:1\.\s*)?(?:FC|FFC|SC|SV|TSV|TV|TuS|VfL|VfB|FTSV|ASV|TSG|HTB)\s+", "", base, flags=re.I)
+    short = re.sub(r"\s+Hamburg$", "", short, flags=re.I).strip()
+    shorter = re.sub(r"\s+\d{2}$", "", short).strip()
+    keys = {norm(x) for x in (label, base, short, shorter) if len(norm(x)) >= 3}
+    return shorter or short or base or label, keys
+
+
+def search_url(label: str) -> str:
+    term, _ = club_terms(label)
+    return API_HOST + "/suche/-/text/" + quote(term, safe="")
+
+
+def resolve_club(source: bytes, label: str) -> str | None:
+    """Accept only a unique matching Hamburg club in the public club list."""
+    d = html.fromstring(source, parser=html.HTMLParser(encoding="utf-8"))
+    _, keys = club_terms(label)
+    found = {}
+    exact = {}
+    for a in d.xpath('//*[@id="clublist"]//a[contains(@href,"/verein/")]'):
+        names = a.xpath(f'.//p[{by_class("name")}]')
+        locations = a.xpath(f'.//p[{by_class("sub")}]')
+        if not names or not locations or not re.fullmatch(r"\d{5}\s+Hamburg", text(locations[0]), re.I):
+            continue
+        _, other = club_terms(text(names[0]))
+        if not (keys & other):
+            continue
+        url = a.get("href", "")
+        try:
+            cid = club_id(url)
+        except ValueError:
+            continue
+        found[cid] = url
+        if norm(text(names[0])) == norm(label):
+            exact[cid] = url
+    found = exact or found
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def configured_ground(config, gid):
+    return gid in config.get("club_urls", {}) or gid in config.get("club_candidates", {})
+
 def validate_config(raw):
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise ValueError("Ungültige private Ground-Konfiguration")
@@ -66,6 +131,14 @@ def validate_config(raw):
             raise ValueError("Unzulässige Vereinszuordnung")
         if len(set(club_id(url) for url in urls)) != len(urls):
             raise ValueError("Doppelte Vereinszuordnung")
+    candidates = raw.get("club_candidates", {})
+    if not isinstance(candidates, dict):
+        raise ValueError("Ungültige Vereinsnamen")
+    for gid, labels in candidates.items():
+        if gid not in active or not GROUND_PATTERN.fullmatch(gid) or not isinstance(labels, list) or len(labels) > MAX_CANDIDATES:
+            raise ValueError("Ungültige Vereinsnamenzuordnung")
+        if any(not isinstance(label, str) or not club_label(label) or len(label) > 120 for label in labels):
+            raise ValueError("Ungültiger Vereinsname")
     aliases = validate_aliases(raw.get("venue_aliases", {"version":1,"aliases":[]}), grounds)
     return grounds, mappings, aliases
 
@@ -183,7 +256,8 @@ class ClubFetcher:
         parsed = urlparse(url)
         if (parsed.scheme != "https" or parsed.netloc not in HOSTS or not
             (parsed.path.startswith("/verein/") or parsed.path.startswith("/ajax.club.matchplan/") or
-             parsed.path.startswith("/ajax.club.matchplan.loadmore/"))):
+             parsed.path.startswith("/ajax.club.matchplan.loadmore/") or
+             re.fullmatch(r"/suche/-/text/[^/]+", parsed.path))):
             raise ValueError("Nicht zugelassene Quelladresse")
         delay = max(0, 1.5 - (time.monotonic() - self.last))
         if time.monotonic() + delay + 1 >= self.end:
@@ -211,7 +285,7 @@ class ClubFetcher:
 
 def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -> dict:
     grounds, mappings, aliases = validate_config(config)
-    if gid not in mappings:
+    if not configured_ground(config, gid):
         raise KeyError(gid)
     now = now or datetime.now(BERLIN)
     start, end = now.date().isoformat(), (now.date()+timedelta(days=HORIZON_DAYS)).isoformat()
@@ -219,7 +293,32 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     pages, missing_venues, clubs_searched, warnings = 0, 0, 0, []
     # In a winter break or after a venue change the answer can be incomplete.
     # Return the best confirmed partial result, never claim there are no games.
-    for url in mappings[gid]:
+    urls = list(mappings.get(gid, []))
+    labels = config.get("club_candidates", {}).get(gid, [])
+    searches = 0
+    stopped = False
+    for label in labels:
+        if len(urls) >= MAX_CLUBS or searches >= MAX_SEARCHES:
+            warnings.append("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft")
+            break
+        searches += 1
+        try:
+            url = resolve_club(reader(search_url(label)), label)
+            if url is None:
+                warnings.append("Verein nicht eindeutig auf FUSSBALL.DE gefunden: " + label)
+                continue
+            if club_id(url) not in {club_id(u) for u in urls}:
+                urls.append(url)
+        except StopLookup as err:
+            warnings.append(str(err))
+            stopped = True
+            break
+        except (LookupError, ValueError, TypeError):
+            warnings.append("Eine Vereinssuche konnte nicht verarbeitet werden")
+    if not urls and not labels:
+        warnings.append("Für diesen Ground sind keine Vereinsangaben hinterlegt. Eine gezielte Spielplansuche ist dort noch nicht möglich.")
+    # Search only the selected ground's clubs; never initiate a bulk scan.
+    for url in ([] if stopped else urls):
         try:
             teams = discover_teams(reader(url))
             if not teams:
@@ -281,7 +380,7 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     return {
         "schema_version":1,"checked_at":now.isoformat(),"complete":False,"mode":"live",
         "scope":"club","grounds":{gid:selected[:5]},"warnings":list(dict.fromkeys(warnings)),
-        "coverage":{"clubs_configured":len(mappings[gid]),"clubs_searched":clubs_searched,
+        "coverage":{"clubs_configured":len(urls),"clubs_searched":clubs_searched,"club_searches":searches,
                     "pages":pages,"fixtures":len(unique),"missing_venues":missing_venues,
                     "ambiguous":ambiguous,"date_to":end}
     }

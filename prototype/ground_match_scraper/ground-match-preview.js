@@ -197,13 +197,13 @@ function render() {
     message.textContent = (foundLive ? 'Vereinssuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
       + ', ' + TIME_FORMAT.format(showing.timestamp) + ' Uhr · Nicht vollständig';
   } else if (liveSettings) {
-    message.textContent = 'Herren- und Frauenspiele · Suche nach bestätigten Vereinszuordnungen.';
+    message.textContent = 'Herren- und Frauenspiele · Private Suche auf Knopfdruck.';
   } else {
     message.textContent = 'Noch keine Spieldaten geladen. Importiere einen lokalen Spielplanbericht.';
   }
   panel.append(message);
   if (liveRequest?.id === ground.id) {
-    const loading = element('p','gh-next-caption','Verbindung und Spielpläne werden geprüft …');
+    const loading = element('p','gh-next-caption','Vereine und Spielpläne werden geprüft …');
     loading.setAttribute('role','status');
     panel.append(loading);
   }
