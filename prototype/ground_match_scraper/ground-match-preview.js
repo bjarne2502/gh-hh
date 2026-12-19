@@ -59,6 +59,8 @@ export function parseReport(raw) {
 export function upcomingMatches(report, groundID, now = Date.now()) {
   const deduped = new Map();
   for (const item of report?.grounds.get(groundID) || []) {
+    // Also protect against stale reports from before the adult-only filter.
+    if (!['herren','frauen'].includes(item.category.trim().toLowerCase())) continue;
     if (item.time > now && !deduped.has(item.id)) deduped.set(item.id, item);
   }
   return [...deduped.values()].sort((a, b) => a.time - b.time).slice(0, 5);
@@ -195,7 +197,7 @@ function render() {
     message.textContent = (foundLive ? 'Vereinssuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
       + ', ' + TIME_FORMAT.format(showing.timestamp) + ' Uhr · Nicht vollständig';
   } else if (liveSettings) {
-    message.textContent = 'Live-Suche nur nach bestätigten Vereinszuordnungen.';
+    message.textContent = 'Herren- und Frauenspiele · Suche nach bestätigten Vereinszuordnungen.';
   } else {
     message.textContent = 'Noch keine Spieldaten geladen. Importiere einen lokalen Spielplanbericht.';
   }

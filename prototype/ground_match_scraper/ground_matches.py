@@ -108,8 +108,21 @@ def audit_grounds(grounds: list[dict]) -> dict:
 
 
 def supported_category(value: str) -> bool:
-    v = clean(value).lower()
-    return bool(re.match(r"^(herren|frauen|senior(?:en|innen)?|alt[- ]?senior(?:en|innen)?|a[- ]junior(?:en|innen)?|ü\d+)", v))
+    # FUSSBALL.DE labels regular adult squads "Herren" or "Frauen".
+    # Exact matching excludes e.g. Herren Ü32, Ü40 and all youth categories.
+    return clean(value).casefold() in {"herren", "frauen"}
+
+
+EXCLUDED_TEAM_NAME = re.compile(
+    r"(?<!\w)(?:[a-g]\s*[-.]\s*(?:jun(?:ior(?:en|innen)?|\.)?|jgd\.?|jugend)"
+    r"|u\s*-?\s*(?:1\d|[5-9])|ü\s*-?\s*\d{2}"
+    r"|alt[-\s]*senior(?:en|innen)|senior(?:en|innen)|alte\s+herren)(?!\w)", re.I
+)
+
+
+def excluded_team_name(value: str) -> bool:
+    # Only explicit age-group markers, not inferred age from an ambiguous team name.
+    return bool(EXCLUDED_TEAM_NAME.search(clean(value)))
 
 
 def check_url(url: str, kind: str) -> str:
@@ -179,8 +192,12 @@ def parse_plan(source: bytes, now: datetime, exclusions: dict | None = None) -> 
             if len(clubs) != 2:
                 exclusions[mid] = "missing_teams"
                 continue
-            found[mid] = {"id": mid, "kickoff": kickoff.isoformat(), "home": text(clubs[0]),
-                          "away": text(clubs[1]), "category": current["category"],
+            home,away = text(clubs[0]), text(clubs[1])
+            if excluded_team_name(home) or excluded_team_name(away):
+                exclusions[mid] = "excluded_age_group"
+                continue
+            found[mid] = {"id": mid, "kickoff": kickoff.isoformat(), "home": home,
+                          "away": away, "category": current["category"],
                           "competition": current["competition"], "url": links[0]}
     return sorted(found.values(), key=lambda row: row["kickoff"])
 
