@@ -17,7 +17,7 @@ from lxml import html
 from ground_matches import (
     BERLIN, HOSTS, active_grounds, address_key, by_class, check_url, match_ground,
     match_id, parse_plan, parse_detail, supported_category, excluded_team_name, CANCELLED,
-    text, validate_aliases, clean, norm,
+    text, validate_aliases, clean, norm, name_key,
 )
 
 MAX_CLUBS = 2
@@ -381,6 +381,25 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     start, end = now.date().isoformat(), (now.date()+timedelta(days=HORIZON_DAYS)).isoformat()
     unique, excluded, conflicts = {}, {}, set()
     pages, missing_venues, clubs_searched, warnings = 0, 0, 0, []
+    diagnostics = []
+    def diagnostic(stage, message, *, club=None, error=None, venue=None):
+        # Only bounded, actionable metadata. Never include a token, headers,
+        # request/response payload, traceback, match participants or raw exception.
+        entry={"stage":stage,"message":message[:240]}
+        if club:
+            entry["club"]=club[:120]
+        if error is not None:
+            entry["reason"]=str(error)[:160] if isinstance(error,LookupError) else type(error).__name__
+            cause=error.__cause__
+            if isinstance(cause,HTTPError):
+                entry["source_http_status"]=cause.code
+        if venue:
+            entry["venue"]={k:str(venue.get(k,""))[:180] for k in ("name","address","surface")}
+        if len(diagnostics)<32 and entry not in diagnostics:
+            diagnostics.append(entry)
+    def warn(message, stage, **details):
+        warnings.append(message)
+        diagnostic(stage,message,**details)
     # In a winter break or after a venue change the answer can be incomplete.
     # Return the best confirmed partial result, never claim there are no games.
     urls = list(mappings.get(gid, []))
@@ -400,42 +419,45 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
             continue
         urls.append(url)
     if skipped_fixed:
-        warnings.append("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft")
+        warn("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft","club_search")
     searches = 0
     stopped = False
     for label in unresolved:
         if len(urls) >= MAX_CLUBS or searches >= MAX_SEARCHES:
-            warnings.append("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft")
+            warn("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft","club_search")
             break
         searches += 1
         try:
             url = resolve_club(reader(search_url(label)), label)
             if url is None:
-                warnings.append("Verein nicht eindeutig auf FUSSBALL.DE gefunden: " + label)
+                warn("Verein nicht eindeutig auf FUSSBALL.DE gefunden: " + label,"club_search",club=label)
                 continue
             if club_id(url) not in {club_id(u) for u in urls}:
                 urls.append(url)
         except StopLookup as err:
-            warnings.append(str(err))
+            warn(str(err),"club_search",club=label,error=err)
             stopped = True
             break
-        except (LookupError, ValueError, TypeError):
-            warnings.append("Eine Vereinssuche konnte nicht verarbeitet werden")
+        except (LookupError, ValueError, TypeError) as err:
+            warn("Eine Vereinssuche konnte nicht verarbeitet werden","club_search",club=label,error=err)
     cups_enabled = config.get("cup_calendar_enabled", False)
     if not urls and not labels:
-        warnings.append("Keine Vereinszuordnung; nur Pokalsuche im Matchkalender." if cups_enabled else "Für diesen Ground sind keine Vereinsangaben hinterlegt. Eine gezielte Spielplansuche ist dort noch nicht möglich.")
+        warn("Keine Vereinszuordnung; nur Pokalsuche im Matchkalender." if cups_enabled else "Für diesen Ground sind keine Vereinsangaben hinterlegt. Eine gezielte Spielplansuche ist dort noch nicht möglich.","club_search")
     # Search only the selected ground's clubs; never initiate a bulk scan.
     for url in ([] if stopped else urls):
+        club_path=urlparse(url).path.removeprefix("/verein/")
+        stage="club_roster"
         try:
             teams = discover_teams(reader(url))
             if not teams:
-                warnings.append("Keine relevanten Mannschaften in einer Vereinsliste gefunden")
+                warn("Keine relevanten Mannschaften in einer Vereinsliste gefunden",stage,club=club_path)
                 continue
             if len(teams) > MAX_TEAMS:
                 teams = teams[:MAX_TEAMS]
-                warnings.append("Mannschaftslimit erreicht")
+                warn("Mannschaftslimit erreicht",stage,club=club_path)
             clubs_searched += 1
             cid = club_id(url)
+            stage="club_plan"
             for i in range(MAX_CLUB_PAGES):
                 offset = PAGE_SIZE*i
                 response = reader(page_url(cid, teams, start, end, offset))
@@ -460,13 +482,13 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
                 if final:
                     break
             else:
-                warnings.append("Seitenlimit erreicht; weitere Spiele möglich")
+                warn("Seitenlimit erreicht; weitere Spiele möglich",stage,club=club_path)
         except StopLookup as err:
-            warnings.append(str(err))
+            warn(str(err),stage,club=club_path,error=err)
             stopped = True
             break
-        except (LookupError,ValueError,TypeError):
-            warnings.append("Eine Vereinsseite konnte nicht vollständig verarbeitet werden")
+        except (LookupError,ValueError,TypeError) as err:
+            warn("Eine Vereinsseite konnte nicht vollständig verarbeitet werden",stage,club=club_path,error=err)
     # Complement club schedules with exact-postcode cup fixtures, including neutral venues.
     cup_pages, cup_details, cup_date_to = 0, 0, None
     if cups_enabled and not stopped:
@@ -474,13 +496,14 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
         address = address_key((ground.get("det") or {}).get("adr",""))
         postal = address[2] if address else None
         if not postal:
-            warnings.append("Keine eindeutige PLZ für den Pokalkalender")
+            warn("Keine eindeutige PLZ für den Pokalkalender","cup_calendar")
         else:
             for window in range(MAX_CUP_WINDOWS):
                 first = now.date()+timedelta(days=window*CUP_WINDOW_DAYS)
                 last = min(first+timedelta(days=CUP_WINDOW_DAYS-1),now.date()+timedelta(days=HORIZON_DAYS))
                 if first>last:
                     break
+                cup_stage="cup_calendar"
                 try:
                     first_iso,last_iso = first.isoformat(),last.isoformat()
                     rows, skipped = parse_cup_calendar(reader(cup_calendar_url(postal,first_iso,last_iso)),postal,first_iso,last_iso,now)
@@ -499,10 +522,11 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
                         if old and old["venue"]["status"]=="venue_found":
                             continue
                         if cup_details >= MAX_CUP_DETAILS:
-                            warnings.append("Pokaldetail-Limit erreicht; weitere Pokalspiele möglich")
+                            warn("Pokaldetail-Limit erreicht; weitere Pokalspiele möglich","cup_detail")
                             limit = True
                             break
                         cup_details += 1
+                        cup_stage="cup_detail"
                         try:
                             venue = parse_detail(reader(fixture["url"]))
                             if venue["status"]=="cancelled":
@@ -513,8 +537,8 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
                             unique[mid] = fixture
                         except StopLookup:
                             raise
-                        except (LookupError,ValueError,TypeError):
-                            warnings.append("Ein Pokalspiel konnte nicht vollständig geprüft werden")
+                        except (LookupError,ValueError,TypeError) as err:
+                            warn("Ein Pokalspiel konnte nicht vollständig geprüft werden","cup_detail",error=err)
                     if limit:
                         break
                     cup_date_to = last_iso
@@ -527,12 +551,15 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
                     if confirmed>=5:
                         break
                 except StopLookup as err:
-                    warnings.append(str(err))
+                    warn(str(err),cup_stage,error=err)
                     break
-                except (LookupError,ValueError,TypeError):
-                    warnings.append("Pokalkalender konnte nicht vollständig verarbeitet werden")
+                except (LookupError,ValueError,TypeError) as err:
+                    warn("Pokalkalender konnte nicht vollständig verarbeitet werden",cup_stage,error=err)
+                    break
                     break
     selected, ambiguous = [], 0
+    selected_ground=next(g for g in grounds if g["id"]==gid)
+    selected_address=address_key((selected_ground.get("det") or {}).get("adr",""))
     for mid, fixture in unique.items():
         if mid in conflicts or mid in excluded:
             continue
@@ -547,12 +574,20 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
             selected.append({**fixture,"assignment":assignment})
         elif assignment["status"] == "needs_review" and any(c["id"] == gid for c in assignment["candidates"]):
             ambiguous += 1
+            diagnostic("venue_assignment","Spielstätte nicht eindeutig zugeordnet",venue=venue)
+        elif assignment["status"]=="no_address_match" and selected_address:
+            source_address=address_key(venue.get("address",""))
+            if source_address and source_address[2]==selected_address[2] and (
+               source_address[0]==selected_address[0] or
+               name_key(venue.get("name",""))==name_key(selected_ground["n"])):
+                diagnostic("venue_assignment","Möglicher Prüffall: abweichende Adresse",venue=venue)
     selected.sort(key=lambda f:f["kickoff"])
     if conflicts:
-        warnings.append("Widersprüchliche Spielansetzungen zur Prüfung zurückgestellt")
+        warn("Widersprüchliche Spielansetzungen zur Prüfung zurückgestellt","match_conflict")
     return {
         "schema_version":1,"checked_at":now.isoformat(),"complete":False,"mode":"live",
         "scope":"club-and-cup" if cups_enabled else "club","grounds":{gid:selected[:5]},"warnings":list(dict.fromkeys(warnings)),
+        "diagnostics":diagnostics,
         "coverage":{"clubs_configured":len(urls),"clubs_searched":clubs_searched,"club_searches":searches,
                     "pages":pages,"cup_pages":cup_pages,"cup_details":cup_details,"cup_date_to":cup_date_to,"fixtures":len(unique),"missing_venues":missing_venues,
                     "ambiguous":ambiguous,"date_to":end}

@@ -1,5 +1,7 @@
 // Ground match preview and optional explicitly configured private live lookup.
 // No play schedules are stored in localStorage or sent to Firebase.
+import {logSearch,logText,sanitizeDiagnostics,hasSearchLog,downloadSearchLog} from "./ground-match-log.js";
+export {configureSearchLog} from "./ground-match-log.js";
 const DATE_FORMAT = new Intl.DateTimeFormat('de-DE', {
   timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric'
 });
@@ -53,6 +55,8 @@ export function parseReport(raw) {
   }
   return {timestamp, complete: false, grounds, total, mode: raw.mode === "live" ? "live" : "import",
           warnings: Array.isArray(raw.warnings) ? raw.warnings.filter(x=>typeof x==="string").slice(0,5) : [],
+          logWarnings: Array.isArray(raw.warnings) ? raw.warnings.slice(0,32).map(x=>logText(x,240)).filter(Boolean) : [],
+          diagnostics: sanitizeDiagnostics(raw.diagnostics), cached:raw.cached===true,
           coverage: raw.coverage && typeof raw.coverage==="object" ? raw.coverage : null};
 }
 
@@ -97,10 +101,22 @@ function cachedLive(id) {
   return cached.report;
 }
 
+function finishLog(request, details) {
+  if(request.logged)return;
+  request.logged=true;
+  // Diagnostics must never interfere with the actual lookup.
+  try {logSearch({timestamp:new Date(request.started).toISOString(),
+    ground_id:request.id,ground:request.groundName,duration_ms:Math.max(0,Date.now()-request.started),
+    stage:request.stage,http_status:request.httpStatus,...details});} catch {}
+}
+
 function stopLive() {
   const request = liveRequest;
   liveRequest = null;
-  request?.controller.abort();
+  if(request){
+    request.controller.abort();
+    finishLog(request,{status:'Abgebrochen',warnings:[]});
+  }
 }
 
 async function requestLive() {
@@ -109,7 +125,7 @@ async function requestLive() {
   if (cachedLive(id) || liveRequest?.id === id) return;
   stopLive();
   const controller = new AbortController();
-  const request = {id, controller};
+  const request = {id, controller,groundName:current.ground.n||id,started:Date.now(),stage:'auth',httpStatus:null,logged:false};
   liveRequest = request;
   liveError = '';
   liveNotice = '';
@@ -118,19 +134,36 @@ async function requestLive() {
   try {
     const token = await liveSettings.tokenProvider();
     if (liveRequest !== request) return;
-    if (!token) throw new Error('Bitte zuerst anmelden.');
+    if (!token) {
+      finishLog(request,{status:'Fehler',warnings:['Anmeldung erforderlich']});
+      throw new Error('Bitte zuerst anmelden.');
+    }
     const url = new URL(liveSettings.endpoint);
     url.searchParams.set('ground', id);
     const call = async (target) => {
+      request.httpStatus=null;
       const response = await fetch(target.href, {headers:{Authorization:'Bearer '+token},
         signal: controller.signal, cache:'no-store', credentials:'omit', redirect:'error'});
+      request.httpStatus=Number.isInteger(response.status)?response.status:null;
       let body;
-      try { body = await response.json(); } catch { throw new Error('Spielplansuche nicht verfügbar.'); }
-      if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : 'Spielplansuche fehlgeschlagen.');
+      try { body = await response.json(); } catch {
+        finishLog(request,{status:'Fehler',warnings:['Keine gültige JSON-Antwort des Spielplandienstes']});
+        throw new Error('Spielplansuche nicht verfügbar.');
+      }
+      if (!response.ok) {
+        const http=request.httpStatus;
+        const safe={400:'Ungültige Anfrage',401:'Anmeldung erforderlich oder Konto nicht freigegeben',
+          403:'Nicht zugelassener Ursprung',404:'Ground nicht konfiguriert',429:'Anfragelimit erreicht',
+          502:'Spielplansuche vorübergehend nicht verfügbar',503:'Dienst nicht eingerichtet oder deaktiviert',504:'Zeitlimit des Servers erreicht'};
+        // Do not persist arbitrary error payloads, only known safe descriptions.
+        finishLog(request,{status:'Fehler',warnings:[safe[http]||'HTTP-Fehler des Spielplandienstes']});
+        throw new Error(typeof body?.error === 'string' ? body.error : 'Spielplansuche fehlgeschlagen.');
+      }
       return body;
     };
     const check = new URL(url.href);
     check.searchParams.set('check','1');
+    request.stage='check';
     const status = await call(check);
     if (liveRequest !== request) return;
     if (status?.schema_version !== 1 || status.mode !== 'connection-check' ||
@@ -139,13 +172,18 @@ async function requestLive() {
     if (!status.live_enabled) {
       liveNotice = 'Verbindung erfolgreich. Deine Anmeldung wurde bestätigt. Die Spielplansuche ist noch deaktiviert.';
       if (!status.ground_configured) liveNotice += ' Für diesen Ground fehlt außerdem die Vereinszuordnung.';
+      finishLog(request,{status:'Nicht eingerichtet',warnings:[liveNotice]});
       return;
     }
     if (!status.ground_configured) {
       liveNotice = 'Verbindung erfolgreich. Für diesen Ground fehlt noch die Vereinszuordnung.';
+      finishLog(request,{status:'Nicht eingerichtet',warnings:[liveNotice]});
       return;
     }
-    const next = parseReport(await call(url));
+    request.stage='lookup';
+    const raw = await call(url);
+    request.stage='response';
+    const next = parseReport(raw);
     if (next.mode !== 'live' || !next.grounds.has(id) || [...next.grounds.keys()].some(k=>k!==id)) {
       throw new Error('Unerwartete Antwort des Spielplandienstes.');
     }
@@ -154,8 +192,24 @@ async function requestLive() {
     if (next.coverage?.pages > 0) liveCache.set(id, {report:next, received:Date.now()});
     else liveError = next.warnings[0] || 'Keine Spielplanseite abrufbar.';
     if (liveCache.size > 32) liveCache.delete(liveCache.keys().next().value);
+    const games=upcomingMatches(next,id).length;
+    const warnings=next.logWarnings.slice();
+    if(next.coverage?.ambiguous)warnings.push('Spielstätten konnten nicht eindeutig zugeordnet werden.');
+    if(next.coverage?.missing_venues)warnings.push('Bei Spielen fehlt die Spielstättenangabe.');
+    if(!(next.coverage?.pages>0)&&!warnings.length)warnings.push('Keine Spielplanseite abrufbar.');
+    finishLog(request,{status:!(next.coverage?.pages>0)?'Fehler':
+      (warnings.length||next.diagnostics.length)?'Hinweise':games?'Treffer':'Keine Treffer',
+      warnings,diagnostics:next.diagnostics,coverage:next.coverage,games,cached:next.cached});
   } catch(e) {
-    if (liveRequest === request) liveError = e.name === 'AbortError' ? 'Zeitlimit erreicht. Bitte erneut versuchen.' : String(e.message || e).slice(0,240);
+    if (liveRequest === request) {
+      liveError = e.name === 'AbortError' ? 'Zeitlimit erreicht. Bitte erneut versuchen.' : String(e.message || e).slice(0,240);
+      // Avoid writing arbitrary exceptions (including Firebase errors) to storage.
+      const message=e.name==='AbortError'?'Zeitlimit im Browser erreicht':
+        request.stage==='auth'?'Anmeldung konnte nicht geprüft werden':
+        request.stage==='response'||request.stage==='check'&&request.httpStatus===200?'Antwort des Spielplandienstes ungültig':
+        'Verbindungsfehler (Netzwerk, CORS oder Dienst nicht erreichbar)';
+      finishLog(request,{status:'Fehler',warnings:[message]});
+    }
   } finally {
     clearTimeout(timer);
     if (liveRequest === request) { liveRequest = null; render(); }
@@ -275,6 +329,10 @@ function render() {
       clear.addEventListener('click', () => { importVersion++; report = null; error = ''; render(); });
       controls.append(clear);
     }
+  }
+  if(liveSettings && hasSearchLog()){
+    const download=element('button','gh-next-clear','Suchprotokoll (CSV)');
+    download.type='button';download.addEventListener('click',downloadSearchLog);controls.append(download);
   }
   panel.append(controls);
   if (error) {

@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#ffffff">
 <script>try{const t=localStorage.getItem('ghTheme')||'light',d=t==='dark'||(t==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.dataset.theme='dark'}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="prototype/ground_match_scraper/ground-match-preview.css">
+<link rel="stylesheet" href="prototype/ground_match_scraper/ground-match-preview.css?v=search-log-1">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon-64.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -227,7 +227,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
   <p id="adm" hidden><label class="btn ghost" style="display:block;text-align:center;cursor:pointer">Daten aktualisieren (JSON hochladen)<input type="file" id="fUp" accept=".json,application/json" hidden></label><label class="btn ghost" style="display:block;text-align:center;cursor:pointer;margin-top:6px">Spiele importieren (Futbology-JSON)<input type="file" id="fImp" accept=".json,application/json" hidden></label><span class="msg" id="aMsg"></span></p>
 </main>
 <main style="padding-top:0"><div class="set"><h3>Darstellung</h3>
-  <div class="seg" id="themeSeg"><button data-t="light">Hell</button><button data-t="dark">Dunkel</button><button data-t="auto">Wie System</button></div></div></main>
+  <div class="seg" id="themeSeg"><button data-t="light">Hell</button><button data-t="dark">Dunkel</button><button data-t="auto">Wie System</button></div></div><section id="matchLog" class="gh-log-box" hidden></section></main>
 <footer>Karte © OpenStreetMap-Mitwirkende · Grounddaten nur für angemeldete Nutzer · <span id="sync">–</span></footer>
 
 <div id="sheet" role="dialog">
@@ -242,7 +242,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script type="module">
-import { renderGroundMatches, resetGroundMatches, configureLiveLookup } from "./prototype/ground_match_scraper/ground-match-preview.js";
+import { renderGroundMatches, resetGroundMatches, configureLiveLookup, configureSearchLog } from "./prototype/ground_match_scraper/ground-match-preview.js?v=search-log-1";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA50K0303f4EMcJXRtAq0B_DQW_CZ_VhU4",
   authDomain: "hamburg-abhaken.firebaseapp.com",
@@ -668,7 +668,7 @@ try{
 
   let unsub=null, matchUser=null;
   onAuthStateChanged(auth,async u=>{
-    if(matchUser!==u?.uid){resetGroundMatches();matchUser=u?.uid;}
+    if(matchUser!==u?.uid){resetGroundMatches();matchUser=u?.uid;configureSearchLog(matchUser,$('#matchLog'));}
     unsub&&unsub();unsub=null;visits={};
     if(!u){gate('gLogin');$('#who').innerHTML='';setSync('Nicht angemeldet');return}
     $('#who').innerHTML=`${esc(u.displayName||u.email||'')}<br><button id="bOut">Abmelden</button>`;
