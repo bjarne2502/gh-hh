@@ -20,9 +20,6 @@ from ground_matches import (
     text, validate_aliases, clean, norm, name_key,
 )
 
-MAX_CLUBS = 2
-MAX_SEARCHES = 3
-MAX_CANDIDATES = 6
 MAX_CLUB_PAGES = 4
 PAGE_SIZE = 10
 HORIZON_DAYS = 63
@@ -138,7 +135,7 @@ def validate_config(raw):
     if len(active) != len(grounds):
         raise ValueError("Grounds müssen aktive, eindeutige IDs haben")
     for gid, urls in mappings.items():
-        if gid not in active or not GROUND_PATTERN.fullmatch(gid) or not isinstance(urls, list) or not 1 <= len(urls) <= MAX_CLUBS:
+        if gid not in active or not GROUND_PATTERN.fullmatch(gid) or not isinstance(urls, list) or not urls:
             raise ValueError("Unzulässige Vereinszuordnung")
         if len(set(club_id(url) for url in urls)) != len(urls):
             raise ValueError("Doppelte Vereinszuordnung")
@@ -146,7 +143,7 @@ def validate_config(raw):
     if not isinstance(candidates, dict):
         raise ValueError("Ungültige Vereinsnamen")
     for gid, labels in candidates.items():
-        if gid not in active or not GROUND_PATTERN.fullmatch(gid) or not isinstance(labels, list) or len(labels) > MAX_CANDIDATES:
+        if gid not in active or not GROUND_PATTERN.fullmatch(gid) or not isinstance(labels, list):
             raise ValueError("Ungültige Vereinsnamenzuordnung")
         if any(not isinstance(label, str) or not club_label(label) or len(label) > 120 for label in labels):
             raise ValueError("Ungültiger Vereinsname")
@@ -158,13 +155,6 @@ def validate_config(raw):
         if label not in configured_labels or not isinstance(path, str) or not VERIFIED_CLUB_PATH.fullmatch(path):
             raise ValueError("Unzulässige bestätigte Vereinsseite")
         club_id(API_HOST + "/verein/" + path)
-    extra = raw.get("third_verified_club_grounds", [])
-    if not isinstance(extra, list) or any(
-        not isinstance(gid, str) or gid not in active or
-        len({verified[label] for label in candidates.get(gid, []) if label in verified}) != 3
-        or gid in mappings for gid in extra
-    ):
-        raise ValueError("Drei bestätigte Vereinsseiten erforderlich")
     aliases = validate_aliases(raw.get("venue_aliases", {"version":1,"aliases":[]}), grounds)
     return grounds, mappings, aliases
 
@@ -413,34 +403,28 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     labels = config.get("club_candidates", {}).get(gid, [])
     verified = config.get("verified_club_paths", {})
     unresolved = []
-    verified_limit = 3 if gid in config.get("third_verified_club_grounds", []) else MAX_CLUBS
-    skipped_fixed = False
-    for label in labels:
+    seen_ids = {club_id(url) for url in urls}
+    for label in dict.fromkeys(labels):
         if label not in verified:
             unresolved.append(label)
             continue
         url = API_HOST + "/verein/" + verified[label]
-        if club_id(url) in {club_id(u) for u in urls}:
-            continue
-        if len(urls) >= verified_limit:
-            skipped_fixed = True
-            continue
-        urls.append(url)
-    if skipped_fixed:
-        warn("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft","club_search")
+        cid = club_id(url)
+        if cid not in seen_ids:
+            seen_ids.add(cid)
+            urls.append(url)
     searches = 0
     stopped = False
     for label in unresolved:
-        if len(urls) >= MAX_CLUBS or searches >= MAX_SEARCHES:
-            warn("Weitere Vereinszuordnungen wurden in dieser Suche nicht geprüft","club_search")
-            break
         searches += 1
         try:
             url = resolve_club(reader(search_url(label)), label)
             if url is None:
                 warn("Verein nicht eindeutig auf FUSSBALL.DE gefunden: " + label,"club_search",club=label)
                 continue
-            if club_id(url) not in {club_id(u) for u in urls}:
+            cid = club_id(url)
+            if cid not in seen_ids:
+                seen_ids.add(cid)
                 urls.append(url)
         except StopLookup as err:
             warn(str(err),"club_search",club=label,error=err)
