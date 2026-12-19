@@ -1,0 +1,17 @@
+#nextMatches{margin:12px 0}
+#nextMatches[hidden]{display:none}
+.gh-next-toggle{display:block;width:100%;text-align:left;min-height:44px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 35px 10px 12px;color:var(--ink);font-weight:600;position:relative}
+.gh-next-toggle::after{content:"＋";position:absolute;right:13px;color:var(--ok)}
+.gh-next-toggle[aria-expanded=true]::after{content:"−"}
+.gh-next-panel{background:var(--card);margin-top:7px;border:1px solid var(--line);border-radius:10px;padding:12px}
+.gh-next-caption{color:var(--mut);font-size:12px;margin:0 0 7px;line-height:1.45}
+.gh-next-list{list-style:none;padding:0;margin:0 0 10px}
+.gh-next-row{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding:10px 0;font-size:13px;overflow-wrap:anywhere}
+.gh-next-date,.gh-next-teams{display:flex;flex-direction:column;gap:2px;min-width:0}
+.gh-next-date span{color:var(--mut)}
+.gh-next-link{color:var(--ok);font-weight:600;font-size:12px}
+.gh-next-controls{display:flex;gap:7px;flex-wrap:wrap}
+.gh-next-import,.gh-next-clear{position:relative;cursor:pointer;border:1px solid var(--line);padding:8px 10px;border-radius:8px;min-height:42px;font-size:13px;font-weight:600;color:var(--ink);background:var(--bg)}
+.gh-next-import:focus-within{outline:2px solid var(--ok);outline-offset:2px}
+.gh-next-import input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.gh-next-error{color:var(--red);font-size:13px;margin:8px 0 0}
