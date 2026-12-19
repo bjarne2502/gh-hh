@@ -17,8 +17,8 @@
 <title>Groundhopping Hamburg</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{color-scheme:light;--bg:#fff;--ink:#10171c;--mut:#5b6870;--line:#e3e8eb;--open:#eef2f5;--card:#fafbfc;--ok:#0a5c36;--okl:#dcefe4;--onink:#fff;--red:#d6001c;--act:#e8a400;--stl:#a3aeb6;--bzl:#10171c}
-:root[data-theme=dark]{color-scheme:dark;--bg:#12171b;--ink:#e6ebee;--mut:#98a4ac;--line:#2b343b;--open:#222b31;--card:#181f24;--ok:#2fa36b;--okl:#16372a;--onink:#12171b;--stl:#5a6770;--bzl:#c3ccd2}
+:root{color-scheme:light;--bg:#fff;--ink:#10171c;--mut:#5b6870;--line:#e3e8eb;--open:#eef2f5;--card:#fafbfc;--ok:#0a5c36;--okl:#dcefe4;--onink:#fff;--red:#d6001c;--act:#e8a400;--stl:#a3aeb6;--bzl:#10171c;--mapbg:#fafbfc;--water:#b9d6ec;--road:#fff;--bab:#f7e4ab;--babc:#d6bd78;--air:#e2e7eb;--bzm:#7d8a93;--stm:#3d4a54}
+:root[data-theme=dark]{color-scheme:dark;--bg:#12171b;--ink:#e6ebee;--mut:#98a4ac;--line:#2b343b;--open:#222b31;--card:#181f24;--ok:#2fa36b;--okl:#16372a;--onink:#12171b;--stl:#5a6770;--bzl:#c3ccd2;--mapbg:#161d22;--water:#1d3a52;--road:#36414a;--bab:#6e6136;--babc:#4f4626;--air:#2a3339;--bzm:#7f8b93;--stm:#a9b4bb}
 *{box-sizing:border-box;min-width:0}
 html{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
@@ -48,6 +48,10 @@ h1 span{color:var(--ok)}
 .leaflet-bar a{width:44px!important;height:44px!important;line-height:42px!important;border-radius:10px!important;border:1px solid var(--line)!important;background:var(--bg)!important;color:var(--ink)!important;font-size:22px;box-shadow:0 1px 3px #0002}
 .leaflet-control-attribution{background:color-mix(in srgb,var(--bg) 80%,transparent)!important;color:var(--mut)!important}
 .leaflet-control-attribution a{color:var(--mut)!important}
+.bsw{position:absolute;left:12px;top:12px;z-index:1000;display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:0 1px 3px #0002}
+.bsw button{min-height:40px;padding:0 12px;border:0;background:var(--bg);font-size:14px;font-weight:600}
+.bsw button.on{background:var(--ink);color:var(--onink)}
+#map.abk{background:var(--mapbg)}
 .loc{position:absolute;right:12px;bottom:26px;z-index:1000;min-height:44px;padding:0 18px 0 14px;border-radius:22px;border:0;background:var(--ink);color:var(--onink);font-weight:600;font-size:15px;box-shadow:0 2px 8px #0003;display:flex;align-items:center;gap:8px}
 .loc::before{content:"";width:10px;height:10px;border-radius:50%;background:#4a9cff;box-shadow:0 0 0 3px #4a9cff55}
 .leg{position:absolute;left:12px;bottom:26px;z-index:1000;display:flex;gap:12px;font-size:12.5px;color:var(--mut);background:color-mix(in srgb,var(--bg) 88%,transparent);padding:4px 10px;border-radius:8px}
@@ -148,6 +152,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 </header>
 
 <section class="mapbox"><div id="map"></div>
+  <div class="bsw" id="bsw"><button data-b="osm">OSM</button><button data-b="abk">Abhak-Stil</button></div>
   <div class="leg"><span><i class="d"></i>besucht</span><span><i class="o"></i>offen</span><span><i class="a"></i>abgerissen</span></div>
   <button class="loc" id="locate">Wo bin ich?</button></section>
 
@@ -211,16 +216,57 @@ document.querySelectorAll('#themeSeg button').forEach(b=>b.onclick=()=>{themePre
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>themePref==='auto'&&applyTheme());
 
 /* ---------------- Karte ---------------- */
-const map=L.map('map',{preferCanvas:true,zoomControl:true}).setView([53.56,10.0],11);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
-let stLayer=null,bzLayer=null;const stByName={};
+const map=L.map('map',{preferCanvas:true,zoomControl:false}).setView([53.56,10.0],11);
+L.control.zoom({position:'topright'}).addTo(map);
+const PANES={land:410,water:415,road:418,line:425,mark:450};
+const rend={};
+for(const k in PANES){map.createPane('p_'+k).style.zIndex=PANES[k];rend[k]=L.canvas({pane:'p_'+k,padding:.3})}
+const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
+let base=localStorage.getItem('ghBase')||'osm';
+let stFill=null,stLine=null,bzLayer=null,abk=null,stJson=null;const stByName={};
+const NI={interactive:false};
 Promise.all([fetch('stadtteile.geojson').then(r=>r.json()),fetch('bezirke.geojson').then(r=>r.json())]).then(([st,bz])=>{
-  stLayer=L.geoJSON(st,{style:()=>({color:cv('--stl'),weight:.9,fillOpacity:0,interactive:false}),onEachFeature:(f,l)=>{stByName[f.properties.n]=l}}).addTo(map);
-  bzLayer=L.geoJSON(bz,{style:{color:cv('--bzl'),weight:2.4,fill:false,interactive:false}}).addTo(map);
+  stJson=st;
+  stFill=L.geoJSON(st,{pane:'p_land',renderer:rend.land,style:()=>({stroke:false,fillOpacity:0,...NI}),onEachFeature:(f,l)=>{stByName[f.properties.n]=l}}).addTo(map);
+  stLine=L.geoJSON(st,{pane:'p_line',renderer:rend.line,style:()=>({fill:false,...NI})}).addTo(map);
+  bzLayer=L.geoJSON(bz,{pane:'p_line',renderer:rend.line,style:()=>({fill:false,...NI})}).addTo(map);
   map.fitBounds(bzLayer.getBounds(),{padding:[6,6]});
-  paintStadtteile();
+  applyBase();paintStadtteile();
 });
-
+function loadAbk(){
+  if(abk)return Promise.resolve();
+  return fetch('karte-abhak.json').then(r=>r.json()).then(j=>{
+    const ll=a=>{const o=[];for(let i=0;i<a.length;i+=2)o.push([a[i],a[i+1]]);return o};
+    const P=(k,pane,opt)=>L.polygon(j[k].map(ll),{pane:'p_'+pane,renderer:rend[pane],fillRule:'nonzero',...opt,...NI});
+    const Ln=(k,pane,opt)=>L.polyline(j[k].map(ll),{pane:'p_'+pane,renderer:rend[pane],...opt,...NI});
+    abk={water:P('water','water',{stroke:false,fillOpacity:1}),air:P('airArea','water',{weight:.8,fillOpacity:1}),
+      babc:Ln('bab','road',{lineCap:'round',lineJoin:'round'}),bab:Ln('bab','road',{lineCap:'round',lineJoin:'round'}),
+      hvs:Ln('hvs','road',{lineCap:'round',lineJoin:'round'}),hvs2:Ln('hvs2','road',{lineCap:'round',lineJoin:'round'})};
+  }).catch(e=>console.error('Abhak-Karte',e));
+}
+function applyBase(){
+  localStorage.setItem('ghBase',base);
+  document.querySelectorAll('#bsw button').forEach(b=>b.classList.toggle('on',b.dataset.b===base));
+  const A=base==='abk';
+  document.getElementById('map').classList.toggle('abk',A);
+  if(A){tiles.remove();loadAbk().then(()=>{if(base!=='abk'||!abk)return;for(const k of ['water','air','babc','bab','hvs','hvs2'])abk[k].addTo(map);applyBase2()});}
+  else{tiles.addTo(map);tiles.bringToBack();if(abk)for(const k in abk)abk[k].remove();}
+  applyBase2();
+}
+function zoomRoads(){if(!abk||base!=='abk')return;const z=map.getZoom();
+  z>=13?abk.hvs2.addTo(map):abk.hvs2.remove();z>=11?(abk.hvs.addTo(map)):abk.hvs.remove()}
+function applyBase2(){
+  const A=base==='abk';
+  stFill&&stFill.setStyle(()=>({stroke:false,fillColor:cv('--open'),fillOpacity:A?1:0}));
+  stLine&&stLine.setStyle(()=>A?{color:cv('--stl'),weight:1,opacity:1,fill:false}:{color:cv('--stm'),weight:1.3,opacity:.75,fill:false});
+  bzLayer&&bzLayer.setStyle(()=>A?{color:cv('--bzm'),weight:2,opacity:1,fill:false}:{color:cv('--bzl'),weight:2.6,opacity:1,fill:false});
+  if(abk){abk.water.setStyle({fillColor:cv('--water')});abk.air.setStyle({fillColor:cv('--air'),color:cv('--stl')});
+    abk.babc.setStyle({color:cv('--babc'),weight:4.2});abk.bab.setStyle({color:cv('--bab'),weight:2.6});
+    abk.hvs.setStyle({color:cv('--road'),weight:2.8});abk.hvs2.setStyle({color:cv('--road'),weight:1.8});zoomRoads()}
+  try{paintStadtteile()}catch(e){}
+}
+map.on('zoomend',zoomRoads);
+document.querySelectorAll('#bsw button').forEach(b=>b.onclick=()=>{base=b.dataset.b;applyBase()});
 let meDot=null;
 document.getElementById('locate').onclick=()=>{map.locate({setView:true,maxZoom:16,enableHighAccuracy:true})};
 map.on('locationfound',e=>{meDot&&meDot.remove();meDot=L.circleMarker(e.latlng,{radius:8,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1,interactive:false}).addTo(map)});
@@ -229,12 +275,14 @@ map.on('locationerror',()=>alert('Standort nicht verfügbar. Bitte Standortfreig
 /* ---------------- Zustand ---------------- */
 let S=[], visits={}, active=null, saveVisit=null, removeVisit=null, showAb=true, dataMeta={}, me=null;
 const markers={};
-function styleBase(){stLayer&&stLayer.setStyle({color:cv('--stl')});bzLayer&&bzLayer.setStyle({color:cv('--bzl')})}
+function styleBase(){if(typeof applyBase2==='function')applyBase2()}
 function paintStadtteile(){
   const has=new Set(S.map(s=>s.st)), done=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)), sel=active&&S.find(s=>s.id===active)?.st;
+  const A=base==='abk';
   for(const n in stByName){
     const l=stByName[n];
-    l.setStyle(n===sel?{fillColor:cv('--act'),fillOpacity:.3}:done.has(n)?{fillColor:cv('--ok'),fillOpacity:.28}:has.has(n)?{fillColor:cv('--stl'),fillOpacity:.1}:{fillOpacity:0});
+    if(A&&!(n===sel||done.has(n))){l.setStyle({fillColor:cv('--open'),fillOpacity:1});continue}
+    l.setStyle(n===sel?{fillColor:cv('--act'),fillOpacity:A?.7:.3}:done.has(n)?{fillColor:cv('--ok'),fillOpacity:A?.55:.28}:has.has(n)?{fillColor:cv('--stl'),fillOpacity:.1}:{fillOpacity:0});
   }
 }
 function styleFor(s){const ok=!!visits[s.id],act=active===s.id,ab=!!s.ab;
@@ -244,7 +292,7 @@ function drawMarkers(){
   const ordered=[...S].sort((a,b)=>(!!visits[a.id])-(!!visits[b.id]));
   for(const s of ordered){
     if(s.ab&&!showAb&&!visits[s.id])continue;
-    const m=L.circleMarker(s.ll,{...styleFor(s),bubblingMouseEvents:false}).addTo(map);
+    const m=L.circleMarker(s.ll,{...styleFor(s),pane:'p_mark',renderer:rend.mark,bubblingMouseEvents:false}).addTo(map);
     m.bindTooltip(s.n,{direction:'top',offset:[0,-6]});
     m.on('click',()=>open(s.id));markers[s.id]=m;
   }
