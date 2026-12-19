@@ -17,8 +17,8 @@
 <title>Groundhopping Hamburg</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{color-scheme:light;--bg:#fff;--ink:#10171c;--mut:#5b6870;--line:#e3e8eb;--open:#eef2f5;--card:#fafbfc;--ok:#0a5c36;--okl:#dcefe4;--onink:#fff;--red:#d6001c;--act:#e8a400;--stl:#a3aeb6;--bzl:#10171c;--mapbg:#fafbfc;--water:#b9d6ec;--road:#fff;--bab:#f7e4ab;--babc:#d6bd78;--air:#e2e7eb;--bzm:#7d8a93;--stm:#3d4a54;--bzt:#9aa4ab}
-:root[data-theme=dark]{color-scheme:dark;--bg:#12171b;--ink:#e6ebee;--mut:#98a4ac;--line:#2b343b;--open:#222b31;--card:#181f24;--ok:#2fa36b;--okl:#16372a;--onink:#12171b;--stl:#5a6770;--bzl:#c3ccd2;--mapbg:#161d22;--water:#1d3a52;--road:#36414a;--bab:#6e6136;--babc:#4f4626;--air:#2a3339;--bzm:#7f8b93;--stm:#a9b4bb;--bzt:#6f7b83}
+:root{color-scheme:light;--bg:#fff;--ink:#10171c;--mut:#5b6870;--line:#e3e8eb;--open:#eef2f5;--card:#fafbfc;--ok:#0a5c36;--okl:#dcefe4;--onink:#fff;--red:#d6001c;--act:#e8a400;--stl:#a3aeb6;--bzl:#10171c;--mapbg:#fafbfc;--water:#b9d6ec;--road:#fff;--bab:#f7e4ab;--babc:#d6bd78;--air:#e2e7eb;--bzm:#7d8a93;--stm:#3d4a54;--bzt:#9aa4ab;--gt:#e6f1ea;--rt:#f8ebec}
+:root[data-theme=dark]{color-scheme:dark;--bg:#12171b;--ink:#e6ebee;--mut:#98a4ac;--line:#2b343b;--open:#222b31;--card:#181f24;--ok:#2fa36b;--okl:#16372a;--onink:#12171b;--stl:#5a6770;--bzl:#c3ccd2;--mapbg:#161d22;--water:#1d3a52;--road:#36414a;--bab:#6e6136;--babc:#4f4626;--air:#2a3339;--bzm:#7f8b93;--stm:#a9b4bb;--bzt:#6f7b83;--gt:#1b2c23;--rt:#2e2227}
 *{box-sizing:border-box;min-width:0}
 html{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
@@ -235,7 +235,7 @@ document.querySelectorAll('#themeSeg button').forEach(b=>b.onclick=()=>{themePre
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>themePref==='auto'&&applyTheme());
 
 /* ---------------- Karte ---------------- */
-const map=L.map('map',{preferCanvas:true,zoomControl:false}).setView([53.56,10.0],11);
+const map=L.map('map',{preferCanvas:true,zoomControl:false,minZoom:9,maxZoom:19,zoomSnap:.25,zoomDelta:1,wheelPxPerZoomLevel:90}).setView([53.56,10.0],11);
 L.control.zoom({position:'topright'}).addTo(map);
 const PANES={lab:430,land:410,water:415,road:418,line:425,mark:450};
 const rend={};
@@ -265,9 +265,14 @@ function loadAbk(){
       hvs:Ln('hvs','road',{lineCap:'round',lineJoin:'round'}),hvs2:Ln('hvs2','road',{lineCap:'round',lineJoin:'round'})};
   }).catch(e=>console.error('Abhak-Karte',e));
 }
+function limitZoom(){
+  const fz=bzLayer?map.getBoundsZoom(bzLayer.getBounds(),false,L.point(6,6)):10;
+  map.setMaxZoom(base==='abk'?Math.min(19,fz+4):19);
+}
 function applyBase(){
   localStorage.setItem('ghBase',base);
   document.querySelectorAll('#bsw button').forEach(b=>b.classList.toggle('on',b.dataset.b===base));
+  limitZoom();
   const A=base==='abk';
   document.getElementById('map').classList.toggle('abk',A);
   sat.remove();
@@ -292,7 +297,7 @@ function updateLabels(){
   }
 }
 labG.addTo(map);
-map.on('zoomend moveend',()=>{if(base==='abk')updateLabels()});
+map.on('zoomend',()=>{if(base==='abk')updateLabels()});
 function zoomRoads(){if(!abk||base!=='abk')return;const z=map.getZoom();
   z>=13?abk.hvs2.addTo(map):abk.hvs2.remove();z>=11?(abk.hvs.addTo(map)):abk.hvs.remove()}
 function applyBase2(){
@@ -320,12 +325,15 @@ const markers={};
 function styleBase(){if(typeof applyBase2==='function')applyBase2()}
 function paintStadtteile(){
   if(base==='abk'){try{updateLabels()}catch(e){}}
-  const has=new Set(S.map(s=>s.st)), done=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)), sel=active&&S.find(s=>s.id===active)?.st;
-  const A=base==='abk';
+  const done=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)), sel=active&&S.find(s=>s.id===active)?.st;
+  const pl=new Set(S.filter(s=>passes(s)&&(!s.ab||F.ab==='only')).map(s=>s.st));
+  const A=base==='abk',SA=base==='sat';
   for(const n in stByName){
     const l=stByName[n];
-    if(A&&!(n===sel||done.has(n))){l.setStyle({fillColor:cv('--open'),fillOpacity:1});continue}
-    l.setStyle(n===sel?{fillColor:cv('--act'),fillOpacity:A?.7:.3}:done.has(n)?{fillColor:cv('--ok'),fillOpacity:A?.55:.28}:has.has(n)&&base==='osm'?{fillColor:cv('--stl'),fillOpacity:.1}:{fillOpacity:0});
+    if(n===sel)l.setStyle({fillColor:cv('--act'),fillOpacity:A?.7:.3});
+    else if(done.has(n))l.setStyle({fillColor:cv('--ok'),fillOpacity:A?.55:.28});
+    else if(A)l.setStyle({fillColor:cv(pl.has(n)?'--gt':'--rt'),fillOpacity:1});
+    else l.setStyle({fillColor:pl.has(n)?cv('--ok'):'#d6001c',fillOpacity:SA?.16:.09});
   }
 }
 function styleFor(s){const ok=!!visits[s.id],act=active===s.id,ab=!!s.ab;
