@@ -124,6 +124,32 @@ class PrototypeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_aliases({"version":1,"aliases":[item]},grounds+[ground("3","Teststadion")])
 
+    def test_reviewed_address_and_name_variant_pins_exact_pitch(self):
+        grounds=[ground("1","Sportpark Testplatz",ug="Kunstrasen"),
+                 ground("2","Sportpark Testplatz Platz 2",ug="Kunstrasen")]
+        item={"name":"Teststraße Platz 2","address":"Andere Straße 9, 22529 Hamburg","ground_id":"2",
+              "confirmed_address_variant":True,"source_surface":"kunstrasen",
+              "reviewed_target":{"name":grounds[1]["n"],"address":grounds[1]["det"]["adr"]}}
+        aliases=validate_aliases({"version":1,"aliases":[item]},grounds)
+        v=parse_detail(detail(item["name"],item["address"],"Kunstrasenplatz"))
+        self.assertEqual(match_ground(v,grounds,aliases)["ground_id"],"2")
+        for diff in ({"name":"Teststraße Platz 1"},{"address":"Andere Straße 10, 22529 Hamburg"},
+                     {"surface":"Rasenplatz"},{"surface":"Halle"},{"surface":""}):
+            self.assertNotEqual(match_ground({**v,**diff},grounds,aliases)["status"],"matched")
+        for bad in ({**item,"reviewed_target":None},{**item,"name":"Teststraße Platz 1"},
+                    {**item,"name":"Teststraße"},{**item,"source_surface":"naturrasen"},
+                    {**item,"source_surface":None},{**item,"address":"Andere Straße 9, 22528 Hamburg"},
+                    {**item,"ground_id":"1"},{**item,"confirmed_address_variant":False}):
+            with self.assertRaises(ValueError):
+                validate_aliases({"version":1,"aliases":[bad]},grounds)
+        with self.assertRaises(ValueError):
+            validate_aliases({"version":1,"aliases":[item]},grounds+[
+                ground("3",item["name"],address=item["address"],ug="Kunstrasen")])
+        main={**item,"name":"Teststraße Platz 1","ground_id":"1",
+              "reviewed_target":{"name":grounds[0]["n"],"address":grounds[0]["det"]["adr"]}}
+        self.assertEqual(match_ground({**v,"name":main["name"]},grounds,
+            validate_aliases({"version":1,"aliases":[main]},grounds))["ground_id"],"1")
+
     def test_mixed_club_plan(self):
         def row(mid, category):
             return entry("20.12.2026 - 13:00", mid).replace("| Testliga", f"| {category} | Testliga")

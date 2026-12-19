@@ -238,11 +238,44 @@ def validate_aliases(data: dict, grounds: list[dict]) -> dict:
         own = address_key((ground.get("det") or {}).get("adr", ""))
         address_variant = alias.get("confirmed_address_variant", False)
         grass_variant = alias.get("confirmed_grass_variant", False)
+        reviewed_target = alias.get("reviewed_target")
+        source_surface = alias.get("source_surface")
         if not isinstance(address_variant, bool) or not isinstance(grass_variant, bool):
             raise ValueError("Alias-Ausnahmen müssen explizit boolesch sein")
-        if address_variant or grass_variant:
-            # An independently reviewed alternative entrance/address is allowed
-            # only for the same, uniquely named facility in the same postcode.
+        if source_surface is not None and (
+            not isinstance(source_surface,str) or not source_surface or
+            surface_key(source_surface)!=source_surface or
+            source_surface != surface_key(ground.get("ug") or "")
+        ):
+            raise ValueError("Alias benötigt eine exakt übereinstimmende bekannte Oberfläche")
+        if reviewed_target is not None:
+            # Manually corroborated differently named venues: both ends are
+            # pinned to a single ground ID, exact current name/address and
+            # recognized surface. This is not a fuzzy address fallback.
+            if (not isinstance(reviewed_target,dict) or
+                reviewed_target.get("name") != ground["n"] or
+                reviewed_target.get("address") != (ground.get("det") or {}).get("adr","") or
+                not own or own[2]!=key[2] or not source_surface or grass_variant):
+                raise ValueError("Explizit geprüfte Spielstätte widerspricht dem Ground")
+            # A numbered source must not identify a different numbered target.
+            # Number 1 may be the explicitly reviewed, unnumbered main pitch.
+            def pitch_num(name):
+                m=re.search(r"(?:\bplatz\s*|\bpl\.\s*|\bkunstrasen\s*|\brasen\s*|\s)([0-9]{1,2})\b",name,re.I)
+                return int(m.group(1)) if m else None
+            src_num,dst_num=pitch_num(alias["name"]),pitch_num(ground["n"])
+            if ((src_num is not None and dst_num is not None and src_num!=dst_num) or
+                (src_num is not None and dst_num is None and src_num!=1) or
+                (src_num is None and dst_num is not None)):
+                raise ValueError("Explizit geprüfte Platznummer widerspricht dem Ground")
+            # Never override another exact existing venue identity.
+            if any(g["id"]!=ground["id"] and
+                   name_key(g["n"])==name_key(alias["name"]) and
+                   compatible_address(address_key((g.get("det") or {}).get("adr","")),key)
+                   for g in active.values()):
+                raise ValueError("Geprüfter Alias kollidiert mit einem anderen Ground")
+        elif address_variant or grass_variant:
+            # Without individually pinned proof: alternative entrance only for
+            # the same, uniquely named facility in the same postcode.
             same_name = [g for g in active.values() if
                          name_key(g["n"]) == name_key(alias["name"]) and
                          (address_key((g.get("det") or {}).get("adr", "")) or ("","",""))[2]==key[2]]
@@ -254,6 +287,8 @@ def validate_aliases(data: dict, grounds: list[dict]) -> dict:
             raise ValueError("Rasen-Variante nur für bestätigten Hybridrasen zulässig")
         source_key = (norm(alias["name"]), key)
         mapping = {"ground_id":ground["id"],"address_variant":address_variant,"grass_variant":grass_variant}
+        if source_surface is not None:
+            mapping["source_surface"]=source_surface
         if source_key in result and result[source_key] != mapping:
             raise ValueError(f"Widersprüchliche Aliasse: {alias}")
         result[source_key] = mapping
@@ -291,6 +326,8 @@ def match_ground(venue: dict, grounds: list[dict], aliases: dict | None = None) 
                 compatible=bool(source_surface and ground_surface and compatible)
             if entry.get("grass_variant") and source_surface=="naturrasen" and ground_surface=="hybridrasen":
                 compatible=True
+            if entry.get("source_surface"):
+                compatible=bool(compatible and source_surface==entry["source_surface"]==ground_surface)
             if compatible:
                 return result(g,"confirmed_address_variant" if entry.get("address_variant") else "confirmed_alias")
             if g not in candidates:
