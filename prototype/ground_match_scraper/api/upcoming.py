@@ -103,7 +103,7 @@ def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False):
                 return 503,{"error":"Das Zeitfenster des privaten Tests ist abgelaufen."}
             # Only the first confirmed club, at most four plan pages.
             # Keep all grounds for exact pitch disambiguation.
-            config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}, "club_candidates":{}, "cup_calendar_enabled":False}
+            config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}, "club_candidates":{}, "verified_club_paths":{}, "cup_calendar_enabled":False}
         result = lookup_ground(gid,config,reader_factory().get)
         if private_test:
             result={**result,"scope":"private-test","warnings":[

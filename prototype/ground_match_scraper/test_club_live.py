@@ -128,6 +128,29 @@ class OnDemandTests(unittest.TestCase):
         self.assertEqual(res["coverage"]["club_searches"],1)
         self.assertEqual([x["id"] for x in res["grounds"]["ep1"]],["M1"])
 
+    def test_verified_club_path_skips_name_search_and_deduplicates(self):
+        data={"grounds":[{**GROUNDS["grounds"][0],"v":["Other SV","Test SV"]}]}
+        cfg=make_config(data,{"ep1":[CLUB]},include_candidates=True)
+        other=CLUB.replace("test/-/id/ABCDEFGHIJKLMNOPQRST","other/-/id/ZYXWVUTSRQPONMLKJIHG")
+        cfg["verified_club_paths"]={"Test SV":CLUB.split("/verein/")[1],
+                                    "Other SV":other.split("/verein/")[1]}
+        calls=[]
+        def read(url):
+            calls.append(url)
+            if url in (CLUB,other): return roster((TEAM,"Herren"))
+            return page(row(1,"20.12.2026 - 13:00",VENUE))
+        res=lookup_ground("ep1",cfg,read,NOW)
+        self.assertEqual(len(calls),4)
+        self.assertEqual(res["coverage"]["club_searches"],0)
+        self.assertEqual(res["coverage"]["clubs_searched"],2)
+        self.assertEqual(len(res["grounds"]["ep1"]),1)
+        for bad in ("https://evil.example/verein/test/-/id/ABCDEFGHIJKLMNOPQRST",
+                    "../other/-/id/ABCDEFGHIJKLMNOPQRST","test/-/id/ABCDEFGHIJKLMNOPQRST?x=1"):
+            with self.assertRaises(ValueError):
+                validate_config({**cfg,"verified_club_paths":{"Test SV":bad}})
+        with self.assertRaises(ValueError):
+            validate_config({**cfg,"verified_club_paths":{"Unconfigured SV":CLUB.split("/verein/")[1]}})
+
     def test_no_club_no_requests(self):
         cfg=make_config(GROUNDS,{},include_candidates=True)
         self.assertTrue(configured_ground(cfg,"ep1"))

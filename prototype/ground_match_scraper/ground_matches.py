@@ -235,12 +235,28 @@ def validate_aliases(data: dict, grounds: list[dict]) -> dict:
         ground = active.get(alias["ground_id"])
         if not key or not ground:
             raise ValueError(f"Unbekannter Ground oder unlesbare Adresse: {alias}")
-        if not compatible_address(key, address_key((ground.get("det") or {}).get("adr", ""))):
+        own = address_key((ground.get("det") or {}).get("adr", ""))
+        address_variant = alias.get("confirmed_address_variant", False)
+        grass_variant = alias.get("confirmed_grass_variant", False)
+        if not isinstance(address_variant, bool) or not isinstance(grass_variant, bool):
+            raise ValueError("Alias-Ausnahmen müssen explizit boolesch sein")
+        if address_variant or grass_variant:
+            # An independently reviewed alternative entrance/address is allowed
+            # only for the same, uniquely named facility in the same postcode.
+            same_name = [g for g in active.values() if
+                         name_key(g["n"]) == name_key(alias["name"]) and
+                         (address_key((g.get("det") or {}).get("adr", "")) or ("","",""))[2]==key[2]]
+            if not own or own[2]!=key[2] or len(same_name)!=1 or same_name[0]["id"]!=ground["id"]:
+                raise ValueError(f"Adressvariante ist nicht eindeutig: {alias}")
+        if not compatible_address(key, own) and not address_variant:
             raise ValueError(f"Alias widerspricht Groundadresse: {alias}")
+        if grass_variant and surface_key(ground.get("ug") or "")!="hybridrasen":
+            raise ValueError("Rasen-Variante nur für bestätigten Hybridrasen zulässig")
         source_key = (norm(alias["name"]), key)
-        if source_key in result and result[source_key] != ground["id"]:
+        mapping = {"ground_id":ground["id"],"address_variant":address_variant,"grass_variant":grass_variant}
+        if source_key in result and result[source_key] != mapping:
             raise ValueError(f"Widersprüchliche Aliasse: {alias}")
-        result[source_key] = ground["id"]
+        result[source_key] = mapping
     return result
 
 
@@ -248,10 +264,8 @@ def match_ground(venue: dict, grounds: list[dict], aliases: dict | None = None) 
     key = address_key(venue.get("address", ""))
     if not key:
         return {"status": "unrecognized_address"}
-    candidates = [g for g in active_grounds(grounds)
-                  if compatible_address(address_key((g.get("det") or {}).get("adr", "")), key)]
-    if not candidates:
-        return {"status": "no_address_match"}
+    active = active_grounds(grounds)
+    candidates = [g for g in active if compatible_address(address_key((g.get("det") or {}).get("adr", "")), key)]
 
     def surface_compatible(g):
         a, b = surface_key(venue.get("surface") or ""), surface_key(g.get("ug") or "")
@@ -260,15 +274,31 @@ def match_ground(venue: dict, grounds: list[dict], aliases: dict | None = None) 
     def result(g, method):
         return {"status": "matched", "ground_id": g["id"], "ground_name": g["n"], "method": method}
 
-    # Exact confirmed aliases take precedence; do not silently override an
-    # alias if the pitch surface is inconsistent with the Ground dataset.
-    alias_id = (aliases or {}).get((norm(venue["name"]), key))
-    if alias_id:
-        chosen = [g for g in candidates if g["id"] == alias_id]
-        if len(chosen) == 1 and surface_compatible(chosen[0]):
-            return result(chosen[0], "confirmed_alias")
+    # Exact, private, individually reviewed alias first, including an explicit
+    # alternate street entrance of a uniquely named venue. Never generalize
+    # to other venues or accept a different postal code/pitch name.
+    entry = (aliases or {}).get((norm(venue.get("name","")), key))
+    if entry:
+        if isinstance(entry,str):
+            entry={"ground_id":entry,"address_variant":False,"grass_variant":False}
+        alias_id=entry["ground_id"]
+        chosen = [g for g in (active if entry.get("address_variant") else candidates) if g["id"] == alias_id]
+        if len(chosen)==1:
+            g=chosen[0]
+            source_surface,ground_surface=surface_key(venue.get("surface") or ""),surface_key(g.get("ug") or "")
+            compatible=surface_compatible(g)
+            if entry.get("address_variant"):
+                compatible=bool(source_surface and ground_surface and compatible)
+            if entry.get("grass_variant") and source_surface=="naturrasen" and ground_surface=="hybridrasen":
+                compatible=True
+            if compatible:
+                return result(g,"confirmed_address_variant" if entry.get("address_variant") else "confirmed_alias")
+            if g not in candidates:
+                candidates.append(g)
         reason = "alias_surface_or_address_conflict"
     else:
+        if not candidates:
+            return {"status": "no_address_match"}
         exact = [g for g in candidates if norm(g["n"]) == norm(venue["name"])]
         if len(exact) == 1 and surface_compatible(exact[0]):
             return result(exact[0], "exact_name_address")

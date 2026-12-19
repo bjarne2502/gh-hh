@@ -106,6 +106,24 @@ class PrototypeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_aliases({"version": 1, "aliases": [{**item, "address": "Otherstr. 12, 22529 Hamburg"}]}, grounds)
 
+    def test_confirmed_address_variant_is_specific(self):
+        grounds=[ground("1","Teststadion",ug="Hybridrasen"),ground("2","Teststadion Platz 2",ug="Kunstrasen")]
+        item={"name":"Teststadion","address":"Andere Straße 9, 22529 Hamburg","ground_id":"1",
+              "confirmed_address_variant":True,"confirmed_grass_variant":True}
+        aliases=validate_aliases({"version":1,"aliases":[item]},grounds)
+        v=parse_detail(detail("Teststadion",item["address"],"Rasenplatz"))
+        self.assertEqual(match_ground(v,grounds,aliases)["ground_id"],"1")
+        self.assertEqual(match_ground(v,grounds,aliases)["method"],"confirmed_address_variant")
+        self.assertNotEqual(match_ground({**v,"surface":"Kunstrasenplatz"},grounds,aliases)["status"],"matched")
+        self.assertNotEqual(match_ground({**v,"name":"Teststadion Platz 2"},grounds,aliases)["status"],"matched")
+        self.assertNotEqual(match_ground({**v,"address":"Andere Straße 10, 22529 Hamburg"},grounds,aliases)["status"],"matched")
+        for bad in ({**item,"address":"Andere Straße 9, 22528 Hamburg"},
+                    {**item,"name":"Unbekannt"}, {**item,"confirmed_address_variant":False}):
+            with self.assertRaises(ValueError):
+                validate_aliases({"version":1,"aliases":[bad]},grounds)
+        with self.assertRaises(ValueError):
+            validate_aliases({"version":1,"aliases":[item]},grounds+[ground("3","Teststadion")])
+
     def test_mixed_club_plan(self):
         def row(mid, category):
             return entry("20.12.2026 - 13:00", mid).replace("| Testliga", f"| {category} | Testliga")

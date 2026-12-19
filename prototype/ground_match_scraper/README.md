@@ -200,3 +200,7 @@ sie ersetzen keinen produktiven Browser- oder Deployment-Test.
 - U19/A-Junioren und A-Juniorinnen, einschließlich Nachwuchsliga und Pokal.
 - Pokalkalender nach exakter Ground-PLZ, mit Prüfung der tatsächlichen Spielstätte.
 - Weiterhin nur private, authentifizierte Abfrage per Klick; keine zeitgesteuerten Abfragen oder Hintergrundsuche.
+
+### Bestätigte Vereinsseiten und Spielstätten
+
+In der privaten Konfiguration kann `verified_club_paths` die exakten Vereinsnamen aus `club_candidates` auf bestätigte relative Vereinsseiten (`slug/-/id/ID`) abbilden. Bestätigte Links werden vor der dynamischen Vereinssuche berücksichtigt; das bestehende Zwei-Vereine-Limit gilt weiterhin. `venue_aliases` erlaubt explizit geprüfte Platznamen. Abweichende Adressen müssen individuell mit `confirmed_address_variant: true` bestätigt werden und in derselben PLZ auf einen eindeutig benannten Platz verweisen. `confirmed_grass_variant: true` ist nur für bestätigten Hybridrasen zulässig. Keine privaten Zuordnungen in Git speichern.
