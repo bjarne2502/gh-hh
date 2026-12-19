@@ -297,7 +297,7 @@ function loadMask(){
 }
 function limitZoom(){
   const fz=bzLayer?map.getBoundsZoom(bzLayer.getBounds(),false,L.point(6,6)):10;
-  map.setMaxZoom(base==='abk'?Math.min(19,fz+4):19);
+  map.setMaxZoom(19);
 }
 function applyBase(){
   localStorage.setItem('ghBase',base);
