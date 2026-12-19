@@ -23,12 +23,30 @@ _lock = threading.Lock()
 _cache = {}
 _last_fetch = float("-inf")
 _inflight = False
+_test_attempts = set()
+MAX_TEST_WINDOW = 30 * 60
 
 
-def settings(require_live=True):
+def private_test_active(gid, now=None):
+    """Explicit, short-lived, authenticated single-ground test, fail closed."""
+    if not gid or gid != os.environ.get("GH_PRIVATE_TEST_GROUND"):
+        return False
+    try:
+        until=int(os.environ.get("GH_PRIVATE_TEST_UNTIL","0"))
+        remaining=until-(time.time() if now is None else now)
+        return 0 < remaining <= MAX_TEST_WINDOW
+    except (ValueError,TypeError):
+        return False
+
+
+def live_allowed(gid):
+    return os.environ.get("GH_LIVE_ENABLED")=="1" or private_test_active(gid)
+
+
+def settings(require_live=True, gid=None):
     # Fail closed. A verified account and appropriate permission for the
     # source are both prerequisites; no public proxy or automatic crawler.
-    if require_live and os.environ.get("GH_LIVE_ENABLED") != "1":
+    if require_live and not live_allowed(gid):
         return None
     raw = json.loads(os.environ["GH_MATCH_CONFIG"])
     validate_config(raw)
@@ -63,24 +81,40 @@ def authorize(header, key, uids, opener=None):
         return False
 
 
-def fetch_or_cache(gid, config, reader_factory=ClubFetcher):
+def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False):
     global _last_fetch,_inflight
     now = time.monotonic()
+    key=(gid,"test",os.environ.get("GH_PRIVATE_TEST_UNTIL")) if private_test else (gid,"live")
     with _lock:
-        item = _cache.get(gid)
+        item = _cache.get(key)
         if item and now-item[0] < CACHE_SECONDS:
             return 200,{**item[1],"cached":True}
+        if private_test and key in _test_attempts:
+            return 429,{"error":"Der private Einzeltest wurde bereits ausgeführt."}
         if _inflight or now-_last_fetch < 5:
             return 429,{"error":"Bitte kurz warten und erneut versuchen."}
         _inflight = True
         _last_fetch = now
+        if private_test:
+            _test_attempts.add(key)
     try:
+        if private_test:
+            if not private_test_active(gid):
+                return 503,{"error":"Das Zeitfenster des privaten Tests ist abgelaufen."}
+            # Only the first confirmed club, at most four plan pages.
+            # Keep all grounds for exact pitch disambiguation.
+            config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}}
         result = lookup_ground(gid,config,reader_factory().get)
-        # Cache only successful page reads; total upstream failures remain
-        # retryable. Results, including partial ones, always say incomplete.
-        if result["coverage"]["pages"]:
+        if private_test:
+            result={**result,"scope":"private-test","warnings":[
+                *result.get("warnings",[]),
+                "Begrenzter privater Test: nur ein zugeordneter Verein geprüft."]}
+        # Successful ordinary reads may be cached; cache even failures
+        # during the private test to avoid repeating source requests.
+        # Results, including partial ones, always say incomplete.
+        if result["coverage"]["pages"] or private_test:
             with _lock:
-                _cache[gid] = (time.monotonic(),result)
+                _cache[key] = (time.monotonic(),result)
                 while len(_cache)>MAX_CACHE:
                     del _cache[min(_cache,key=lambda k:_cache[k][0])]
         return 200,{**result,"cached":False}
@@ -106,9 +140,9 @@ class handler(BaseHTTPRequestHandler):
         if body is not None:
             self.wfile.write(json.dumps(body,ensure_ascii=False).encode("utf-8"))
 
-    def _config(self, require_live=True):
+    def _config(self, require_live=True, gid=None):
         try:
-            return settings(require_live=require_live)
+            return settings(require_live=require_live,gid=gid)
         except (ValueError,KeyError,TypeError):
             return None
 
@@ -125,10 +159,10 @@ class handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         try:
-            _,check=self._query()
+            gid,check=self._query()
         except (ValueError,KeyError,IndexError):
             return self._reply(400,{"error":"Ungültige Anfrage."})
-        s=self._config(require_live=not check)
+        s=self._config(require_live=False)
         if not s:
             return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet."})
         origin=self.headers.get("Origin")
@@ -141,12 +175,14 @@ class handler(BaseHTTPRequestHandler):
             gid,check=self._query()
         except (ValueError,KeyError,IndexError):
             return self._reply(400,{"error":"Ungültige Ground-ID."})
-        s=self._config(require_live=not check)
+        s=self._config(require_live=False)
         if not s:
             return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet."})
         config,origin,uids,key=s
         if self.headers.get("Origin") != origin:
             return self._reply(403,{"error":"Nicht zugelassener Ursprung."})
+        if not check and not live_allowed(gid):
+            return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet oder Testzeit abgelaufen."},origin)
         # Origin is a browser protection, not authentication.
         if not authorize(self.headers.get("Authorization"),key,uids):
             return self._reply(401,{"error":"Anmeldung erforderlich oder Konto nicht freigegeben."},origin)
@@ -154,12 +190,13 @@ class handler(BaseHTTPRequestHandler):
             # Explicit, authenticated preflight: does not call the match-data
             # source, expose account identifiers or return private ground data.
             return self._reply(200,{"schema_version":1,"mode":"connection-check",
-                "authenticated":True,"live_enabled":os.environ.get("GH_LIVE_ENABLED")=="1",
+                "authenticated":True,"live_enabled":live_allowed(gid),
                 "ground_configured":gid in config["club_urls"]},origin)
         if gid not in config["club_urls"]:
             return self._reply(404,{"error":"Für diesen Ground fehlt noch eine bestätigte Vereinszuordnung."},origin)
         try:
-            status,body=fetch_or_cache(gid,config)
+            status,body=fetch_or_cache(gid,config,private_test=(
+                os.environ.get("GH_LIVE_ENABLED")!="1"))
             return self._reply(status,body,origin)
         except Exception:
             # Do not log account tokens, environment variables, or private data.

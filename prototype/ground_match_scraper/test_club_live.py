@@ -172,6 +172,66 @@ class AuthTests(unittest.TestCase):
             auth.assert_not_called()
             fetch.assert_not_called()
 
+    def _test_environment(self):
+        env=self._environment()
+        env["GH_PRIVATE_TEST_GROUND"]="ep1"
+        env["GH_PRIVATE_TEST_UNTIL"]=str(int(upcoming.time.time())+600)
+        return env
+
+    def test_private_test_window_limits_ground_and_time(self):
+        with patch.dict(upcoming.os.environ,{"GH_PRIVATE_TEST_GROUND":"ep1",
+            "GH_PRIVATE_TEST_UNTIL":"1000"},clear=True):
+            self.assertTrue(upcoming.private_test_active("ep1",now=900))
+            self.assertFalse(upcoming.private_test_active("ep2",now=900))
+            self.assertFalse(upcoming.private_test_active("ep1",now=1000))
+            self.assertFalse(upcoming.private_test_active("ep1",now=-1000))
+        with patch.dict(upcoming.os.environ,{},clear=True):
+            self.assertFalse(upcoming.private_test_active("ep1"))
+
+    def test_private_test_source_is_scoped_and_requires_auth(self):
+        with patch.dict(upcoming.os.environ,self._test_environment(),clear=True), \
+             patch.object(upcoming,"authorize",return_value=True) as auth, \
+             patch.object(upcoming,"fetch_or_cache",return_value=(200,{})) as fetch:
+            h=self._handler("ground=ep1&check=1")
+            h.do_GET()
+            self.assertTrue(h._reply.call_args.args[1]["live_enabled"])
+            h=self._handler("ground=ep2&check=1")
+            h.do_GET()
+            self.assertFalse(h._reply.call_args.args[1]["live_enabled"])
+            h=self._handler("ground=ep2")
+            h.do_GET()
+            self.assertEqual(h._reply.call_args.args[0],503)
+            fetch.assert_not_called()
+            h=self._handler("ground=ep1")
+            h.do_GET()
+            self.assertTrue(fetch.call_args.kwargs["private_test"])
+            auth.return_value=False
+            h=self._handler("ground=ep1")
+            h.do_GET()
+            self.assertEqual(h._reply.call_args.args[0],401)
+            self.assertEqual(fetch.call_count,1)
+
+    def test_private_test_narrows_clubs_and_caches_even_failure(self):
+        env=self._test_environment()
+        second="https://www.fussball.de/verein/test2/-/id/ZYXWVUTSRQPONMLKJIHG"
+        cfg=make_config(GROUNDS,{"ep1":[CLUB,second]})
+        result={"complete":False,"coverage":{"pages":0},"warnings":["source unavailable"]}
+        with patch.dict(upcoming.os.environ,env,clear=True), \
+             patch.object(upcoming,"lookup_ground",return_value=result) as lookup:
+            upcoming._cache.clear()
+            upcoming._test_attempts.clear()
+            upcoming._last_fetch=float("-inf")
+            upcoming._inflight=False
+            reader=lambda:type("F",(),{"get":lambda self,url:b""})()
+            status,first=upcoming.fetch_or_cache("ep1",cfg,reader,private_test=True)
+            status2,second_read=upcoming.fetch_or_cache("ep1",cfg,reader,private_test=True)
+            self.assertEqual((status,status2),(200,200))
+            self.assertEqual(lookup.call_args.args[1]["club_urls"],{"ep1":[CLUB]})
+            self.assertEqual(first["warnings"][0],"source unavailable")
+            self.assertEqual(first["scope"],"private-test")
+            self.assertTrue(second_read["cached"])
+            lookup.assert_called_once()
+
     def test_cache_avoids_duplicate_lookup(self):
         result={"complete":False,"coverage":{"pages":1}}
         with patch.object(upcoming,"lookup_ground",return_value=result) as lookup:
