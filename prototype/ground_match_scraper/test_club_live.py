@@ -84,6 +84,37 @@ class ClubTests(unittest.TestCase):
         self.assertEqual(result["grounds"]["ep1"],[])
         self.assertEqual(result["coverage"]["ambiguous"],1)
 
+    def test_diagnostics_scope_venue_details_and_never_change_assignment(self):
+        cfg=make_config(GROUNDS,{"ep1":[CLUB]})
+        rows=row(1,"20.12.2026 - 13:00",VENUE.replace("Testplatz,","Testplatz 1,"))
+        rows+=row(2,"21.12.2026 - 13:00",VENUE.replace("12,","99,"))
+        rows+=row(3,"22.12.2026 - 13:00",VENUE.replace("Teststraße","Fremdstraße").replace("22529","22528"))
+        calls=[]
+        def read(url):
+            calls.append(url)
+            return roster((TEAM,"Herren")) if url==CLUB else page(rows)
+        result=lookup_ground("ep1",cfg,read,NOW)
+        self.assertEqual(len(calls),2)
+        self.assertFalse(result["grounds"]["ep1"])
+        self.assertEqual(len(result["diagnostics"]),2)
+        self.assertEqual({d["stage"] for d in result["diagnostics"]},{"venue_assignment"})
+        self.assertEqual({d["venue"]["address"] for d in result["diagnostics"]},
+                         {"Teststraße 12, 22529 Hamburg","Teststraße 99, 22529 Hamburg"})
+        self.assertNotIn("Gast",json.dumps(result["diagnostics"]))
+
+    def test_diagnostics_safe_http_cause_and_stage(self):
+        from urllib.error import HTTPError
+        cfg=make_config(GROUNDS,{"ep1":[CLUB]})
+        def fail(_):
+            try: raise HTTPError("https://example.test/?secret=TOKEN",403,"secret",{},None)
+            except HTTPError as err: raise StopLookup("Quellzugriff nicht möglich") from err
+        result=lookup_ground("ep1",cfg,fail,NOW)
+        d=result["diagnostics"][0]
+        self.assertEqual(d["stage"],"club_roster")
+        self.assertEqual(d["source_http_status"],403)
+        self.assertEqual(d["club"],"test/-/id/ABCDEFGHIJKLMNOPQRST")
+        self.assertNotIn("TOKEN",json.dumps(d))
+
     def test_stop_and_unknown_mapping(self):
         cfg=make_config(GROUNDS,{"ep1":[CLUB]})
         def fail(_):raise StopLookup("Quellzugriff nicht möglich")
