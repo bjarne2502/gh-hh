@@ -74,6 +74,7 @@ let liveSettings = null;
 const liveCache = new Map();
 let liveRequest = null;
 let liveError = "";
+let liveNotice = "";
 
 export function configureLiveLookup(endpoint, tokenProvider) {
   // Endpoint is a deployment setting, never an address from a report or
@@ -109,6 +110,7 @@ async function requestLive() {
   const request = {id, controller};
   liveRequest = request;
   liveError = '';
+  liveNotice = '';
   render();
   const timer = setTimeout(()=>controller.abort(), 55000);
   try {
@@ -117,12 +119,31 @@ async function requestLive() {
     if (!token) throw new Error('Bitte zuerst anmelden.');
     const url = new URL(liveSettings.endpoint);
     url.searchParams.set('ground', id);
-    const response = await fetch(url.href, {headers:{Authorization:'Bearer '+token},
-      signal: controller.signal, cache:'no-store', credentials:'omit', redirect:'error'});
-    let body;
-    try { body = await response.json(); } catch { throw new Error('Spielplansuche nicht verfügbar.'); }
-    if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Spielplansuche fehlgeschlagen.');
-    const next = parseReport(body);
+    const call = async (target) => {
+      const response = await fetch(target.href, {headers:{Authorization:'Bearer '+token},
+        signal: controller.signal, cache:'no-store', credentials:'omit', redirect:'error'});
+      let body;
+      try { body = await response.json(); } catch { throw new Error('Spielplansuche nicht verfügbar.'); }
+      if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : 'Spielplansuche fehlgeschlagen.');
+      return body;
+    };
+    const check = new URL(url.href);
+    check.searchParams.set('check','1');
+    const status = await call(check);
+    if (liveRequest !== request) return;
+    if (status?.schema_version !== 1 || status.mode !== 'connection-check' ||
+        status.authenticated !== true || typeof status.live_enabled !== 'boolean' ||
+        typeof status.ground_configured !== 'boolean') throw new Error('Unerwartete Antwort des Spielplandienstes.');
+    if (!status.live_enabled) {
+      liveNotice = 'Verbindung erfolgreich. Deine Anmeldung wurde bestätigt. Die Spielplansuche ist noch deaktiviert.';
+      if (!status.ground_configured) liveNotice += ' Für diesen Ground fehlt außerdem die Vereinszuordnung.';
+      return;
+    }
+    if (!status.ground_configured) {
+      liveNotice = 'Verbindung erfolgreich. Für diesen Ground fehlt noch die Vereinszuordnung.';
+      return;
+    }
+    const next = parseReport(await call(url));
     if (next.mode !== 'live' || !next.grounds.has(id) || [...next.grounds.keys()].some(k=>k!==id)) {
       throw new Error('Unerwartete Antwort des Spielplandienstes.');
     }
@@ -180,9 +201,13 @@ function render() {
   }
   panel.append(message);
   if (liveRequest?.id === ground.id) {
-    const loading = element('p','gh-next-caption','Spielpläne werden abgerufen …');
+    const loading = element('p','gh-next-caption','Verbindung und Spielpläne werden geprüft …');
     loading.setAttribute('role','status');
     panel.append(loading);
+  }
+  if (liveNotice) {
+    const status = element('p','gh-next-caption',liveNotice);
+    status.setAttribute('role','status'); panel.append(status);
   }
   if (showing) {
     const matches = upcomingMatches(showing, ground.id);
@@ -212,40 +237,42 @@ function render() {
   if (foundLive?.coverage?.ambiguous) panel.append(element('p','gh-next-caption','Einzelne Spielstätten konnten nicht eindeutig zugeordnet werden.'));
   const controls = element('div', 'gh-next-controls');
   if (liveSettings && !foundLive && !liveRequest) {
-    const retry = element('button','gh-next-clear','Live suchen');
+    const retry = element('button','gh-next-clear',liveNotice ? 'Erneut prüfen' : 'Live suchen');
     retry.type = 'button'; retry.addEventListener('click',requestLive); controls.append(retry);
   }
   if (liveError) {
     const alert = element('p','gh-next-error',liveError);
     alert.setAttribute('role','alert'); panel.append(alert);
   }
-  const label = element('label', 'gh-next-import', report ? 'Anderen Bericht laden' : 'Spielplanbericht laden');
-  const input = element('input');
-  input.type = 'file'; input.accept = '.json,application/json';
-  input.setAttribute('aria-label', 'Lokalen Spielplanbericht laden');
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const version = ++importVersion;
-    try {
-      if (file.size > MAX_FILE) throw new Error('Der Bericht ist größer als 5 MB.');
-      const next = parseReport(JSON.parse(await file.text()));
-      if (version !== importVersion) return;
-      report = next;
-      error = '';
-    } catch (e) {
-      if (version !== importVersion) return;
-      error = 'Import nicht möglich: ' + e.message;
+  if (!liveSettings) {
+    const label = element('label', 'gh-next-import', report ? 'Anderen Bericht laden' : 'Spielplanbericht laden');
+    const input = element('input');
+    input.type = 'file'; input.accept = '.json,application/json';
+    input.setAttribute('aria-label', 'Lokalen Spielplanbericht laden');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const version = ++importVersion;
+      try {
+        if (file.size > MAX_FILE) throw new Error('Der Bericht ist größer als 5 MB.');
+        const next = parseReport(JSON.parse(await file.text()));
+        if (version !== importVersion) return;
+        report = next;
+        error = '';
+      } catch (e) {
+        if (version !== importVersion) return;
+        error = 'Import nicht möglich: ' + e.message;
+      }
+      render();
+    });
+    label.append(input);
+    controls.append(label);
+    if (report) {
+      const clear = element('button', 'gh-next-clear', 'Bericht entfernen');
+      clear.type = 'button';
+      clear.addEventListener('click', () => { importVersion++; report = null; error = ''; render(); });
+      controls.append(clear);
     }
-    render();
-  });
-  label.append(input);
-  controls.append(label);
-  if (report) {
-    const clear = element('button', 'gh-next-clear', 'Bericht entfernen');
-    clear.type = 'button';
-    clear.addEventListener('click', () => { importVersion++; report = null; error = ''; render(); });
-    controls.append(clear);
   }
   panel.append(controls);
   if (error) {
@@ -257,7 +284,7 @@ function render() {
 
 export function renderGroundMatches(container, ground) {
   if (!container) return;
-  if (current?.ground.id !== ground.id) { stopLive(); expanded = false; error = ''; liveError = ''; }
+  if (current?.ground.id !== ground.id) { stopLive(); expanded = false; error = ''; liveError = ''; liveNotice = ''; }
   current = {container, ground};
   render();
 }
@@ -265,7 +292,7 @@ export function renderGroundMatches(container, ground) {
 // Forget an imported report if authentication changes or the user signs out.
 export function resetGroundMatches() {
   current?.container.replaceChildren();
-  stopLive(); liveCache.clear(); liveError = '';
+  stopLive(); liveCache.clear(); liveError = ''; liveNotice = '';
   importVersion++;
   report = null;
   expanded = false;

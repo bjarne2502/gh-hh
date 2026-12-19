@@ -131,7 +131,7 @@ python build_live_config.py --grounds /pfad/grounds-hamburg-details.json --club-
 Der Generator behält alle aktiven Grounds zur sicheren Platzunterscheidung,
 auch wenn für die Live-Suche zunächst nur ausgewählte Grounds freigegeben sind.
 
-### Deployment (noch nicht ausgeführt)
+### Deployment und Verbindungstest
 
 1. Vercel-Projekt mit GitHub verbinden, Branch
    `prototype/ground-match-scraper`, Root Directory
@@ -150,9 +150,14 @@ auch wenn für die Live-Suche zunächst nur ausgewählte Grounds freigegeben sin
 3. Erst nach geprüfter Bereitstellung im Entwicklungsbranch in `index.html`
    `GH_MATCH_ENDPOINT` auf die exakte eigene HTTPS-Vercel-Adresse mit Pfad
    `/api/upcoming` setzen. Diese URL muss vor der Tokenweitergabe geprüft sein.
-   Standardmäßig bleibt das Feld leer (nur Offline-Import).
-4. Lokal testen; erst nach Freigabe und geprüftem Firebase-/Browser-Test in
-   main übernehmen. Es sind keine neuen Firestore-Regeln erforderlich.
+   Der Prototyp verwendet inzwischen die geprüfte Adresse
+   `https://gh-hh-spielplan.vercel.app/api/upcoming`. Beim ersten Klick prüft
+   die Oberfläche per `check=1&ground=...` ausschließlich die Firebase-Anmeldung
+   und die Vereinszuordnung, ohne Spielplandaten zu laden. Bei ausgeschalteter
+   Live-Suche bleibt es bei diesem Verbindungstest.
+4. Der Vercel-Hobby-Dienst wurde manuell aus dem geprüften Quellcode bereitgestellt.
+   Die Website kann mit deaktivierter Live-Suche für den Anmeldungstest
+   angebunden werden. Es sind keine neuen Firestore-Regeln erforderlich.
 
 Die Schnittstelle prüft vorhandene Firebase-ID-Tokens gegen das Firebase-Projekt
 und eine explizite UID-Freigabeliste. CORS beschränkt den Browserursprung.
@@ -163,7 +168,7 @@ ein kostenloser Betrieb bei beliebig hoher Auslastung ist nicht garantiert.
 
 ## Noch offen
 
-Vercel-Deployment und Ende-zu-Ende-Test mit echtem Firebase-Konto,
+Git-Autodeployment (GitHub-Verknüpfung) und Ende-zu-Ende-Test mit echtem Firebase-Konto,
 Nutzungsfreigabe der Quelle, Vereinszuordnungen für weitere Grounds,
 mehrere Stadion-/Platzvarianten und die Vollständigkeit außerhalb des
 begrenzten Suchbereichs. Tests nutzen lokale Fixtures und eine DOM-Testattrappe;

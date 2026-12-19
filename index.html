@@ -238,8 +238,8 @@ const FIREBASE_CONFIG = {
   appId: "1:249135371861:web:22ca5bd21def62852326dc"
 };
 const DATA_DOC=['gh_data','hamburg'], PROG_COL='gh_progress';
-// Leave disabled until the private Vercel endpoint has been deployed and verified.
-const GH_MATCH_ENDPOINT='';
+// Reviewed private Vercel endpoint; live data access is controlled on the server.
+const GH_MATCH_ENDPOINT='https://gh-hh-spielplan.vercel.app/api/upcoming';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

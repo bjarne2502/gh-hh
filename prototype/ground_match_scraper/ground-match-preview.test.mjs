@@ -92,20 +92,52 @@ test('live lookup requests selected ground with Firebase token and reuses result
     configureLiveLookup('https://example.vercel.app/api/upcoming',async()=> 'test-token');
     globalThis.fetch=async(url,options)=>{
       calls++;
-      assert.equal(url,'https://example.vercel.app/api/upcoming?ground=g1');
       assert.equal(options.headers.Authorization,'Bearer test-token');
       assert.equal(options.redirect,'error');
+      if (calls===1) {
+        assert.equal(url,'https://example.vercel.app/api/upcoming?ground=g1&check=1');
+        return {ok:true,json:async()=>({schema_version:1,mode:'connection-check',authenticated:true,live_enabled:true,ground_configured:true})};
+      }
+      assert.equal(url,'https://example.vercel.app/api/upcoming?ground=g1');
       return {ok:true,json:async()=>({...reportWith([fixture(1,time(1))]),mode:'live',coverage:{pages:1},warnings:[]})};
     };
     const container=new El();
     renderGroundMatches(container,{id:'g1'});
     await container.querySelector('.gh-next-toggle').fire('click');
     await new Promise(setImmediate);
-    assert.equal(calls,1);
+    assert.equal(calls,2);
     assert.equal(container.all('.gh-next-row').length,1);
     await container.querySelector('.gh-next-toggle').fire('click');
     await container.querySelector('.gh-next-toggle').fire('click');
+    assert.equal(calls,2);
+  } finally {
+    resetGroundMatches();
+    configureLiveLookup('',null);
+    globalThis.fetch=oldFetch;
+  }
+});
+
+
+test('disabled live mode verifies login without requesting match data',async()=>{
+  globalThis.document={createElement:tag=>new El(tag)};
+  resetGroundMatches();
+  const oldFetch=globalThis.fetch;
+  let calls=0;
+  try {
+    configureLiveLookup('https://example.vercel.app/api/upcoming',async()=> 'test-token');
+    globalThis.fetch=async(url,options)=>{
+      calls++;
+      assert.equal(url,'https://example.vercel.app/api/upcoming?ground=g1&check=1');
+      assert.equal(options.headers.Authorization,'Bearer test-token');
+      return {ok:true,json:async()=>({schema_version:1,mode:'connection-check',authenticated:true,live_enabled:false,ground_configured:true})};
+    };
+    const container=new El();
+    renderGroundMatches(container,{id:'g1'});
+    await container.querySelector('.gh-next-toggle').fire('click');
+    await new Promise(setImmediate);
     assert.equal(calls,1);
+    assert.equal(container.all('.gh-next-row').length,0);
+    assert.ok(container.all('.gh-next-caption').some(e=>e.textContent.includes('Verbindung erfolgreich')));
   } finally {
     resetGroundMatches();
     configureLiveLookup('',null);

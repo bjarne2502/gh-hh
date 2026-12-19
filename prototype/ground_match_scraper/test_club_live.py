@@ -2,7 +2,7 @@ import io
 import json
 import unittest
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from club_live import (BERLIN, LookupError, StopLookup, discover_teams, lookup_ground,
                        page_url, parse_page, validate_config)
@@ -117,6 +117,60 @@ class AuthTests(unittest.TestCase):
         self.assertFalse(upcoming.authorize("Bearer "+"x"*25,"key",{"another"},valid))
         self.assertFalse(upcoming.authorize("Bearer invalid","key",{"allowed"},valid))
         self.assertEqual(valid.calls,2)
+
+    def _handler(self, query, origin="https://bjarne2502.github.io", token="Bearer "+"x"*25):
+        h=object.__new__(upcoming.handler)
+        h.path="/api/upcoming?"+query
+        h.headers={"Origin":origin,"Authorization":token}
+        h._reply=Mock()
+        return h
+
+    def _environment(self, enabled="0"):
+        return {"GH_MATCH_CONFIG":json.dumps(make_config(GROUNDS,{"ep1":[CLUB]})),
+                "GH_LIVE_ENABLED":enabled,"GH_ALLOWED_UIDS":"allowed",
+                "GH_FIREBASE_WEB_API_KEY":"fake-key"}
+
+    def test_connection_check_does_not_fetch_source(self):
+        for enabled in ("0","1"):
+            with patch.dict(upcoming.os.environ,self._environment(enabled),clear=True), \
+                 patch.object(upcoming,"authorize",return_value=True) as auth, \
+                 patch.object(upcoming,"fetch_or_cache") as fetch:
+                h=self._handler("ground=ep1&check=1")
+                h.do_GET()
+                h._reply.assert_called_once_with(200,{"schema_version":1,"mode":"connection-check",
+                    "authenticated":True,"live_enabled":enabled=="1","ground_configured":True},
+                    "https://bjarne2502.github.io")
+                auth.assert_called_once()
+                fetch.assert_not_called()
+
+    def test_connection_check_denies_unauthorized_requests(self):
+        with patch.dict(upcoming.os.environ,self._environment(),clear=True), \
+             patch.object(upcoming,"authorize",return_value=False) as auth, \
+             patch.object(upcoming,"fetch_or_cache") as fetch:
+            h=self._handler("ground=ep1&check=1")
+            h.do_GET()
+            self.assertEqual(h._reply.call_args.args[0],401)
+            h=self._handler("ground=ep1&check=1",origin="https://wrong.example")
+            h.do_GET()
+            self.assertEqual(h._reply.call_args.args[0],403)
+            auth.assert_called_once()
+            fetch.assert_not_called()
+
+    def test_check_preflight_and_disabled_normal_lookup(self):
+        with patch.dict(upcoming.os.environ,self._environment(),clear=True), \
+             patch.object(upcoming,"authorize") as auth, \
+             patch.object(upcoming,"fetch_or_cache") as fetch:
+            h=self._handler("ground=ep1&check=1")
+            h.do_OPTIONS()
+            h._reply.assert_called_once_with(204,origin="https://bjarne2502.github.io")
+            h=self._handler("ground=ep1")
+            h.do_GET()
+            self.assertEqual(h._reply.call_args.args[0],503)
+            h=self._handler("ground=ep1&check=1&check=1")
+            h.do_GET()
+            self.assertEqual(h._reply.call_args.args[0],400)
+            auth.assert_not_called()
+            fetch.assert_not_called()
 
     def test_cache_avoids_duplicate_lookup(self):
         result={"complete":False,"coverage":{"pages":1}}

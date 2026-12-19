@@ -25,10 +25,10 @@ _last_fetch = float("-inf")
 _inflight = False
 
 
-def settings():
+def settings(require_live=True):
     # Fail closed. A verified account and appropriate permission for the
     # source are both prerequisites; no public proxy or automatic crawler.
-    if os.environ.get("GH_LIVE_ENABLED") != "1":
+    if require_live and os.environ.get("GH_LIVE_ENABLED") != "1":
         return None
     raw = json.loads(os.environ["GH_MATCH_CONFIG"])
     validate_config(raw)
@@ -106,14 +106,29 @@ class handler(BaseHTTPRequestHandler):
         if body is not None:
             self.wfile.write(json.dumps(body,ensure_ascii=False).encode("utf-8"))
 
-    def _config(self):
+    def _config(self, require_live=True):
         try:
-            return settings()
+            return settings(require_live=require_live)
         except (ValueError,KeyError,TypeError):
             return None
 
+    def _query(self):
+        params=parse_qs(urlparse(self.path).query,strict_parsing=True)
+        gid=params["ground"][0]
+        if len(params["ground"])!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",gid):
+            raise ValueError("Invalid ground")
+        if set(params)=={"ground"}:
+            return gid,False
+        if set(params)=={"ground","check"} and params["check"]==["1"]:
+            return gid,True
+        raise ValueError("Invalid query")
+
     def do_OPTIONS(self):
-        s=self._config()
+        try:
+            _,check=self._query()
+        except (ValueError,KeyError,IndexError):
+            return self._reply(400,{"error":"Ungültige Anfrage."})
+        s=self._config(require_live=not check)
         if not s:
             return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet."})
         origin=self.headers.get("Origin")
@@ -122,7 +137,11 @@ class handler(BaseHTTPRequestHandler):
         return self._reply(204,origin=origin)
 
     def do_GET(self):
-        s=self._config()
+        try:
+            gid,check=self._query()
+        except (ValueError,KeyError,IndexError):
+            return self._reply(400,{"error":"Ungültige Ground-ID."})
+        s=self._config(require_live=not check)
         if not s:
             return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet."})
         config,origin,uids,key=s
@@ -131,13 +150,12 @@ class handler(BaseHTTPRequestHandler):
         # Origin is a browser protection, not authentication.
         if not authorize(self.headers.get("Authorization"),key,uids):
             return self._reply(401,{"error":"Anmeldung erforderlich oder Konto nicht freigegeben."},origin)
-        try:
-            params=parse_qs(urlparse(self.path).query,strict_parsing=True)
-            gid=params["ground"][0]
-            if set(params)!={"ground"} or len(params["ground"])!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",gid):
-                raise ValueError("Invalid ground")
-        except (ValueError,KeyError,IndexError):
-            return self._reply(400,{"error":"Ungültige Ground-ID."},origin)
+        if check:
+            # Explicit, authenticated preflight: does not call the match-data
+            # source, expose account identifiers or return private ground data.
+            return self._reply(200,{"schema_version":1,"mode":"connection-check",
+                "authenticated":True,"live_enabled":os.environ.get("GH_LIVE_ENABLED")=="1",
+                "ground_configured":gid in config["club_urls"]},origin)
         if gid not in config["club_urls"]:
             return self._reply(404,{"error":"Für diesen Ground fehlt noch eine bestätigte Vereinszuordnung."},origin)
         try:
