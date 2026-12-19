@@ -76,6 +76,18 @@ h1 span{color:var(--ok)}
 #fp select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:15px}
 #fp label.ck{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:15px}
 #fp input[type=checkbox]{accent-color:var(--ok);width:18px;height:18px}
+.stage{display:block}
+@media (min-width:1000px){
+  .stage{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;max-width:1240px;margin:0 auto;padding:12px 16px 0;align-items:start}
+  .stage .tools{max-width:none;margin:0;padding:0 4px 12px 0;position:sticky;top:8px;max-height:calc(100vh - 16px);overflow-y:auto}
+  .stage .trow{flex-direction:column;align-items:stretch}
+  .stage .trow #q{flex:none}
+  .stage #stSeg{max-width:none!important;flex:none!important}
+  .stage .fbtn{display:none}
+  .stage #fp,.stage #fp[hidden]{display:block;margin-top:12px}
+  .stage .mapbox{border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .stage #map{height:min(78vh,860px)}
+}
 .res{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:14px;color:var(--mut)}
 .res button{border:0;background:none;color:var(--ok);font-weight:600;text-decoration:underline;font-size:14px;padding:0;min-height:32px}
 #sheet.form{max-height:88vh}
@@ -193,6 +205,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
     <div class="bar" style="height:5px;margin-top:6px"><i id="bS"></i></div></div>
 </header>
 
+<div class="stage">
 <section class="tools">
   <div class="trow">
     <input id="q" type="search" placeholder="Ground, Verein oder Stadtteil suchen">
@@ -206,6 +219,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
   <div class="bsw" id="bsw"><button data-b="osm">OSM</button><button data-b="sat">Satellit</button><button data-b="abk">Abhak-Stil</button></div>
   <div class="leg"><span><i class="d"></i>besucht</span><span><i class="o"></i>offen</span><span><i class="a"></i>abgerissen</span></div>
   <button class="loc" id="locate">Wo bin ich?</button></section>
+</div>
 
 <main>
   <div id="list"></div>
@@ -264,12 +278,13 @@ for(const k in PANES){map.createPane('p_'+k).style.zIndex=PANES[k];rend[k]=L.can
 const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
 const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'});
 let base=localStorage.getItem('ghBase')||'osm';
-let maskL=null,labData=null,labG=L.layerGroup(),stFill=null,stLine=null,bzLayer=null,abk=null,stJson=null;const stByName={};
+let maskL=null,labData=null,labG=L.layerGroup(),stFill=null,stLine=null,bzLayer=null,abk=null,stJson=null;const stByName={},stLnByName={},stRings={};let maskBase=null,maskKey=null;
 const NI={interactive:false};
 Promise.all([fetch('stadtteile.geojson').then(r=>r.json()),fetch('bezirke.geojson').then(r=>r.json())]).then(([st,bz])=>{
   stJson=st;
+  for(const f of st.features){const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.coordinates,R=[];for(const pl of polys)for(const r of pl)R.push(r.map(c=>[c[1],c[0]]));stRings[f.properties.n]=R}
   stFill=L.geoJSON(st,{pane:'p_land',renderer:rend.land,style:()=>({stroke:false,fillOpacity:0,...NI}),onEachFeature:(f,l)=>{stByName[f.properties.n]=l}}).addTo(map);
-  stLine=L.geoJSON(st,{pane:'p_line',renderer:rend.line,style:()=>({fill:false,...NI})}).addTo(map);
+  stLine=L.geoJSON(st,{pane:'p_line',renderer:rend.line,style:()=>({fill:false,...NI}),onEachFeature:(f,l)=>{stLnByName[f.properties.n]=l}}).addTo(map);
   bzLayer=L.geoJSON(bz,{pane:'p_line',renderer:rend.line,style:()=>({fill:false,...NI})}).addTo(map);
   map.fitBounds(bzLayer.getBounds(),{padding:[6,6]});
   map.setMaxBounds(bzLayer.getBounds().pad(.25));
@@ -318,14 +333,15 @@ function updateLabels(){
   if(base!=='abk'||!labData||!stJson)return;
   const z=map.getZoom(),cw=map.getSize().x;
   const fz=bzLayer?map.getBoundsZoom(bzLayer.getBounds(),false,L.point(6,6)):10;
-  const far=z<fz+1.14;
+  const vis=visSt(),far=z<fz+1.14&&!vis;
   const sel=active&&S.find(x=>x.id===active)?.st;
   const done=new Set(S.filter(x=>visits[x.id]).map(x=>x.st));
   const mk=(lat,lon,html,cls,size)=>L.marker([lat,lon],{icon:L.divIcon({className:'lab '+cls,html:`<span${size?` style="font-size:${size}px"`:''}>${esc(html)}</span>`,iconSize:[0,0]}),pane:'p_lab',interactive:false,keyboard:false}).addTo(labG);
   if(far){const sz=Math.min(22,Math.max(13,cw/24));for(const b of labData.bz)mk(b.lat,b.lon,b.n,'bz',sz)}
   else for(const t of labData.st){
     const mpp=156543.03*Math.cos(t.lat*Math.PI/180)/Math.pow(2,z);
-    if(t.n===sel||t.a/(mpp*mpp)>2600)mk(t.lat,t.lon,t.n,done.has(t.n)?'done':'')
+    if(vis&&!vis.has(t.n))continue;
+    if(t.n===sel||t.a/(mpp*mpp)>(vis?(vis.size<=12?600:2600):2600))mk(t.lat,t.lon,t.n,done.has(t.n)?'done':'')
   }
 }
 labG.addTo(map);
@@ -338,9 +354,9 @@ function applyBase2(){
   const SA=base==='sat';
   stLine&&stLine.setStyle(()=>SA?{color:'#fff',weight:1,opacity:.75,fill:false}:A?{color:cv('--stl'),weight:1,opacity:1,fill:false}:{color:cv('--stm'),weight:1.3,opacity:.75,fill:false});
   bzLayer&&bzLayer.setStyle(()=>SA?{color:'#ffd54a',weight:2.4,opacity:1,fill:false}:A?{color:cv('--bzm'),weight:2,opacity:1,fill:false}:{color:cv('--bzl'),weight:2.6,opacity:1,fill:false});
-  if(abk){abk.water.setStyle({fillColor:cv('--water')});abk.air.setStyle({fillColor:cv('--air'),color:cv('--stl')});
-    abk.babc.setStyle({color:cv('--babc'),weight:4.2});abk.bab.setStyle({color:cv('--bab'),weight:2.6});
-    abk.hvs.setStyle({color:cv('--road'),weight:2.8});abk.hvs2.setStyle({color:cv('--road'),weight:1.8});zoomRoads()}
+  if(abk){const dim=F.iso?.2:1;abk.water.setStyle({fillColor:cv('--water'),fillOpacity:dim});abk.air.setStyle({fillColor:cv('--air'),color:cv('--stl'),fillOpacity:dim,opacity:dim});
+    abk.babc.setStyle({color:cv('--babc'),weight:4.2,opacity:dim});abk.bab.setStyle({color:cv('--bab'),weight:2.6,opacity:dim});
+    abk.hvs.setStyle({color:cv('--road'),weight:2.8,opacity:dim});abk.hvs2.setStyle({color:cv('--road'),weight:1.8,opacity:dim});zoomRoads()}
   try{paintStadtteile()}catch(e){}
   try{updateLabels()}catch(e){}
 }
@@ -359,14 +375,41 @@ function paintStadtteile(){
   if(base==='abk'){try{updateLabels()}catch(e){}}
   const done=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)), sel=active&&S.find(s=>s.id===active)?.st;
   const pl=new Set(S.filter(s=>passes(s)&&(!s.ab||F.ab==='only')).map(s=>s.st));
-  const A=base==='abk',SA=base==='sat';
+  const A=base==='abk',SA=base==='sat',vis=visSt();
+  bzLayer&&bzLayer.setStyle({opacity:vis?0:1});
+  updateMask(vis);
   for(const n in stByName){
-    const l=stByName[n];
+    const l=stByName[n],ln=stLnByName[n];
+    if(vis&&!vis.has(n)){l.setStyle({fillOpacity:0});ln&&ln.setStyle({opacity:0});continue}
+    ln&&ln.setStyle({opacity:SA?.75:A?1:.75});
     if(n===sel)l.setStyle({fillColor:cv('--act'),fillOpacity:A?.7:.3});
     else if(done.has(n))l.setStyle({fillColor:cv('--ok'),fillOpacity:A?.55:.28});
     else if(A)l.setStyle({fillColor:cv(pl.has(n)?'--gt':'--rt'),fillOpacity:1});
     else l.setStyle({fillColor:pl.has(n)?cv('--ok'):'#d6001c',fillOpacity:SA?.16:.09});
   }
+}
+function visSt(noAct){
+  if(!F.iso)return null;
+  const v=new Set(S.filter(passes).map(s=>s.st));
+  if(F.q)for(const n in stByName)if(n.toLowerCase().includes(F.q))v.add(n);
+  const a=!noAct&&active&&S.find(s=>s.id===active);if(a)v.add(a.st);
+  return v;
+}
+function updateMask(vis){
+  if(!maskL)return;
+  if(!maskBase)maskBase=maskL.getLatLngs();
+  const key=vis?'v:'+[...vis].sort().join('|'):'n';
+  if(key===maskKey)return;maskKey=key;
+  if(!vis){maskL.setLatLngs(maskBase);return}
+  const rings=[];for(const n of vis)if(stRings[n])rings.push(...stRings[n]);
+  maskL.setLatLngs([maskBase[0],...rings]);
+}
+function fitIso(force){
+  if(!F.iso&&!force)return;
+  const vis=visSt(true);
+  if(!vis){bzLayer&&map.fitBounds(bzLayer.getBounds(),{padding:[6,6]});return}
+  let b=null;for(const n of vis){const l=stByName[n];if(!l)continue;const x=l.getBounds();b=b?b.extend(x):L.latLngBounds(x.getSouthWest(),x.getNorthEast())}
+  if(b&&b.isValid())map.fitBounds(b,{padding:[30,30],maxZoom:15});
 }
 function styleFor(s){const ok=!!visits[s.id],act=active===s.id,ab=!!s.ab;
   return {radius:act?9:(ok?7:(ab?5:6)),color:act?cv('--act'):(ok?cv('--bg'):(ab?cv('--mut'):cv('--ink'))),weight:act?3.5:2,fillColor:ok?(ab?'#5f9e7c':cv('--ok')):(ab?cv('--line'):cv('--bg')),fillOpacity:1}}
@@ -513,7 +556,7 @@ $('#sR').addEventListener('click',e=>{
 
 /* ---------------- Liste ---------------- */
 let limit=60;
-const F={st:'all',bz:new Set(),ab:'no',club:'all',ug:new Set(),kap:0,lvl:new Set(),fl:false,q:'',grp:false,hv:false};
+const F={st:'all',bz:new Set(),ab:'no',club:'all',ug:new Set(),kap:0,lvl:new Set(),fl:false,q:'',grp:false,hv:false,iso:false};
 let _dv=null,_dS=null,_ds=null;
 const doneSt=()=>{if(_dv!==visits||_dS!==S){_dv=visits;_dS=S;_ds=new Set(S.filter(s=>visits[s.id]).map(s=>s.st))}return _ds};
 const LG=[['a','Bis Regionalliga',n=>n<=4],['b','Oberliga',n=>n===5],['c','Verbands-/Landesliga',n=>n>=6&&n<=7],['d','Bezirksliga und tiefer',n=>n>=8]];
@@ -534,7 +577,7 @@ function passes(s){
   if(F.q&&!(s.n+' '+s.v.join(' ')+' '+s.st).toLowerCase().includes(F.q))return false;
   return true;
 }
-const nFilters=()=>(F.bz.size?1:0)+(F.ab!=='no'?1:0)+(F.club!=='all'?1:0)+(F.ug.size?1:0)+(F.kap?1:0)+(F.lvl.size?1:0)+(F.fl?1:0)+(F.hv?1:0);
+const nFilters=()=>(F.bz.size?1:0)+(F.ab!=='no'?1:0)+(F.club!=='all'?1:0)+(F.ug.size?1:0)+(F.kap?1:0)+(F.lvl.size?1:0)+(F.fl?1:0)+(F.hv?1:0)+(F.iso?1:0);
 function chipRow(k,items){return `<div class="tabs">${items.map(([v,l,on])=>`<button data-k="${k}" data-v="${esc(v)}" class="${on?'on':''}">${esc(l)}</button>`).join('')}</div>`}
 function buildFilters(){
   const bzs=[...new Set(S.map(s=>s.b))].sort((a,b)=>a.localeCompare(b,'de'));
@@ -542,6 +585,7 @@ function buildFilters(){
   const anyL=S.some(s=>lvls(s).length),anyFl=S.some(s=>s.det&&s.det.daten&&s.det.daten['Flutlicht vorhanden']);
   $('#fp').innerHTML=
    `<label class="ck"><input type="checkbox" id="fHv"${F.hv?' checked':''}> Unbesuchte Grounds in Stadtteilen mit Besuch ausblenden</label>`
+  +`<label class="ck"><input type="checkbox" id="fIso"${F.iso?' checked':''}> Übrige Stadtteile auf der Karte ausblenden</label>`
   +`<div class="fl">Bestand</div>`+chipRow('ab',[['no','Nur bestehende',F.ab==='no'],['yes','Auch abgerissene',F.ab==='yes'],['only','Nur abgerissene',F.ab==='only']])
   +`<div class="fl">Verein</div>`+chipRow('club',[['all','Alle',F.club==='all'],['with','Mit Verein',F.club==='with'],['without','Ohne Verein',F.club==='without']])
   +`<div class="fl">Bezirk</div>`+chipRow('bz',bzs.map(b=>[b,b,F.bz.has(b)]))
@@ -561,18 +605,19 @@ function applyFilters(redraw=true){
   limit=60;if(redraw){drawMarkers();restyle()}renderList();
 }
 $('#fBtn').onclick=()=>{$('#fp').hidden=!$('#fp').hidden;applyFilters(false)};
-$('#stSeg').onclick=e=>{const b=e.target.closest('[data-s]');if(b){F.st=b.dataset.s;applyFilters()}};
-$('#q').addEventListener('input',e=>{F.q=e.target.value.trim().toLowerCase();applyFilters()});
+$('#stSeg').onclick=e=>{const b=e.target.closest('[data-s]');if(b){F.st=b.dataset.s;applyFilters();fitIso()}};
+let _qt;$('#q').addEventListener('input',e=>{F.q=e.target.value.trim().toLowerCase();applyFilters();clearTimeout(_qt);_qt=setTimeout(fitIso,350)});
 $('#fp').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k,v=b.dataset.v;
   if(F[k] instanceof Set){F[k].has(v)?F[k].delete(v):F[k].add(v)}else F[k]=v;
-  buildFilters();applyFilters()});
+  buildFilters();applyFilters();fitIso()});
 $('#fp').addEventListener('change',e=>{
   if(e.target.id==='fKap')F.kap=+e.target.value;
   if(e.target.id==='fFl')F.fl=e.target.checked;
   if(e.target.id==='fHv')F.hv=e.target.checked;
   if(e.target.id==='fGrp')F.grp=e.target.checked;
-  applyFilters()});
-$('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'no',club:'all',kap:0,fl:false,hv:false,q:''});F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyFilters()};
+  if(e.target.id==='fIso'){F.iso=e.target.checked;applyBase2();applyFilters();fitIso(true);return}
+  applyFilters();fitIso()});
+$('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'no',club:'all',kap:0,fl:false,hv:false,q:''});const wasIso=F.iso;F.iso=false;F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyBase2();applyFilters();if(wasIso)fitIso(true)};
 $('#resZ').onclick=()=>{const pts=S.filter(passes).map(s=>s.ll);if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:15});$('#map').scrollIntoView({behavior:'smooth',block:'center'})};
 function item(s){const v=visits[s.id];
   return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${esc(s.st)}${s.v.length?' · '+s.v.map(esc).join(', '):''}${v&&v.d?' · '+fmtD(v.d):''}${v&&v.g&&v.g.length&&(v.g[0].home||v.g[0].away)?' · '+esc(gameLine(v.g[0]))+(v.g.length>1?' (+'+(v.g.length-1)+')':''):''}</small></div><div class="tick" title="Ground öffnen"></div></div>`}
