@@ -77,6 +77,27 @@ h1 span{color:var(--ok)}
 #fp input[type=checkbox]{accent-color:var(--ok);width:18px;height:18px}
 .res{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:14px;color:var(--mut)}
 .res button{border:0;background:none;color:var(--ok);font-weight:600;text-decoration:underline;font-size:14px;padding:0;min-height:32px}
+#sheet.form{max-height:88vh}
+.gf input,.gf textarea{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:16px;background:var(--card);font-family:inherit}
+.gf textarea{resize:vertical}
+.gl{font-size:13px;color:var(--mut);margin:12px 0 4px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.g3{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;max-width:240px}
+.g3 b{font-size:22px}
+.ac{position:relative}
+.acl{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 18px #0003;max-height:220px;overflow:auto;margin-top:4px}
+.acl:empty{display:none}
+.acl button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:none;padding:9px 12px;min-height:40px;font-size:15px}
+.acl button:first-child{border-top:0}
+.acl small{color:var(--ok);font-size:12px;margin-left:6px}
+.gm{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:10px 14px;margin-bottom:10px}
+.gm b{font-size:16px;display:block}
+.gm small{color:var(--mut);font-size:13px;display:block}
+.gm p{margin:6px 0 0;font-size:14px}
+.gm .ga{display:flex;gap:14px;margin-top:6px}
+.gm .ga button{border:0;background:none;color:var(--mut);text-decoration:underline;font-size:13px;padding:0;min-height:32px}
+.gact{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.lnk{border:0;background:none;color:var(--mut);text-decoration:underline;min-height:44px;font-size:14px}
 main{max-width:1240px;margin:0 auto;padding:16px 16px 30px}
 #q{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:16px;margin-bottom:10px;background:var(--card)}
 .tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
@@ -167,7 +188,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
     <div class="score"><b class="big" id="sG">0</b><span>von <b id="tG">0</b> Grounds</span></div>
   </div>
   <div class="wrap"><div class="bar"><i id="bG"></i></div>
-    <div class="store"><span><b id="sS">0</b> von <span id="tS">0</span> Stadtteilen mit besuchtem Ground</span></div>
+    <div class="store"><span><b id="sS">0</b> von <span id="tS">0</span> Stadtteilen mit besuchtem Ground</span><span><b id="nGm">0</b> Spiele erfasst</span></div>
     <div class="bar" style="height:5px;margin-top:6px"><i id="bS"></i></div></div>
 </header>
 
@@ -200,7 +221,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
   <div class="meta" id="sM"></div>
   <div id="sD"></div>
   <div class="chips" id="sC"></div>
-  <div class="row" id="sR"></div>
+  <div id="sR"></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -363,7 +384,7 @@ function restyle(){for(const s of S){const m=markers[s.id];if(m){m.setStyle(styl
 
 /* ---------------- Detailblatt ---------------- */
 function open(id){
-  const s=S.find(x=>x.id===id);if(!s)return;active=id;
+  const s=S.find(x=>x.id===id);if(!s)return;if(draft&&draft.id!==id)draft=null;active=id;
   $('#sN').textContent=s.n;
   $('#sM').textContent=`${s.st} · Bezirk ${s.b}`+(s.approx?' · Position ungefähr':'')+(s.ab?' · nicht mehr vorhanden':'');
   const d=s.det||{},D=d.daten||{};
@@ -374,17 +395,121 @@ function open(id){
     +(s.kap?`<span class="chip">👥 ${esc(s.kap)}</span>`:'')+(s.ug?`<span class="chip">${esc(s.ug)}</span>`:'')
     +(s.url?`<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">Europlan ↗</a>`:'')
     +`<a class="chip" href="https://www.openstreetmap.org/?mlat=${s.ll[0]}&mlon=${s.ll[1]}#map=17/${s.ll[0]}/${s.ll[1]}" target="_blank" rel="noopener">Route ↗</a>`;
-  const v=visits[id];
-  $('#sR').innerHTML=v
-    ?`<button class="btn ok" id="bUn">✓ Besucht${v.d?' am '+fmtD(v.d):''} – zurücknehmen</button>`
-    :`<input type="date" id="dIn" value="${today()}" aria-label="Besuchsdatum"><button class="btn" id="bOk">Als besucht markieren</button>`;
-  if(v)$('#bUn').onclick=()=>removeVisit(id);
-  else $('#bOk').onclick=()=>saveVisit(id,{d:$('#dIn').value||null});
+  renderGames(s);
   $('#sheet').classList.add('open');restyle();
 }
-function close(){active=null;$('#sheet').classList.remove('open');restyle()}
+function close(){active=null;draft=null;$('#sheet').classList.remove('form');$('#sheet').classList.remove('open');restyle()}
 $('#sx').onclick=close;
 map.on('click',close);
+
+
+/* ---------------- Spielinfos ---------------- */
+let draft=null,CLUBS=[],COMPS=[];
+const cleanClub=n=>String(n||'').replace(/^(ehemals|zukünftig)\s+/i,'').replace(/\s+diverse$/i,'').trim();
+const baseClub=n=>n.replace(/\s+(II|III|IV|V|VI)$/,'').replace(/\s+-\s+Frauen$/,'').replace(/\s+U\d+$/,'').replace(/\s+(II|III|IV|V|VI)$/,'').trim();
+function buildSuggest(){
+  const c=new Set(),k=new Set();
+  for(const s of S){
+    const vs=(s.det&&s.det.vereine)||s.v.map(n=>({n}));
+    for(const v of vs){
+      if(/Sonstige Stadien/.test(v.liga||'')&&!/diverse/.test(v.n))continue;
+      const n=cleanClub(v.n);if(!n)continue;
+      c.add(n);c.add(baseClub(n));
+      if(v.liga&&!/Stadien/.test(v.liga))k.add(v.liga.replace(/\s+\d{2}(?=\s|$)/,'').replace(/\s+Gruppe [A-Z]$/,''));
+    }
+  }
+  CLUBS=[...c].sort((a,b)=>a.localeCompare(b,'de'));
+  const fix=['Freundschaftsspiel','Testspiel','Hamburger Pokal','DFB-Pokal'];
+  COMPS=[...fix,...[...k].filter(x=>!fix.includes(x)).sort((a,b)=>a.localeCompare(b,'de'))];
+}
+function groundClubs(s){
+  if(s.ab)return [];
+  const vs=(s.det&&s.det.vereine)||s.v.map(n=>({n}));
+  const out=[];
+  for(const v of vs){if(/Sonstige Stadien/.test(v.liga||'')&&!/diverse/.test(v.n))continue;const n=cleanClub(v.n);if(n&&!out.includes(n))out.push(n)}
+  return out;
+}
+const gameLine=g=>`${g.home||'?'} ${g.hg!=null&&g.ag!=null?g.hg+':'+g.ag:'–'} ${g.away||'?'}`;
+const FK={gD:'d',gH:'home',gA:'away',gHg:'hg',gAg:'ag',gC:'comp',gZ:'att',gP:'price',gW:'with',gN:'note'};
+function cleanGame(g){
+  const o={};
+  for(const k of ['d','home','away','comp','price','with','note']){const v=String(g[k]??'').trim();if(v)o[k]=v}
+  for(const k of ['hg','ag','att']){const v=g[k];if(v!==''&&v!=null&&!isNaN(+v))o[k]=+v}
+  return o;
+}
+const fld=(id,key,g,extra='')=>`id="${id}" value="${esc(g[key]??'')}" ${extra}`;
+function formHtml(s){
+  const g=draft.g,first=!visits[s.id];
+  return `<div class="gf">
+  <div class="gl">Datum</div><input type="date" ${fld('gD','d',g)}>
+  <div class="g2">
+    <div><div class="gl">Heimmannschaft</div><div class="ac"><input ${fld('gH','home',g,'data-ac="club" autocomplete="off" placeholder="Verein"')}><div class="acl"></div></div></div>
+    <div><div class="gl">Gastmannschaft</div><div class="ac"><input ${fld('gA','away',g,'data-ac="club" autocomplete="off" placeholder="Verein"')}><div class="acl"></div></div></div>
+  </div>
+  <div class="gl">Ergebnis (Heim : Gast)</div>
+  <div class="g3"><input type="number" inputmode="numeric" min="0" ${fld('gHg','hg',g)}><b>:</b><input type="number" inputmode="numeric" min="0" ${fld('gAg','ag',g)}></div>
+  <div class="gl">Wettbewerb</div><div class="ac"><input ${fld('gC','comp',g,'data-ac="comp" autocomplete="off" placeholder="z. B. Oberliga Hamburg"')}><div class="acl"></div></div>
+  <div class="g2">
+    <div><div class="gl">Zuschauer</div><input type="number" inputmode="numeric" min="0" ${fld('gZ','att',g)}></div>
+    <div><div class="gl">Eintritt (€)</div><input inputmode="decimal" ${fld('gP','price',g)}></div>
+  </div>
+  <div class="gl">Mit wem</div><input ${fld('gW','with',g,'autocomplete="off"')}>
+  <div class="gl">Notiz</div><textarea id="gN" rows="2">${esc(g.note||'')}</textarea>
+  </div>
+  <div class="gact">
+    <button class="btn" id="gSave">${first?'Als besucht speichern':'Spiel speichern'}</button>
+    ${first?'<button class="lnk" id="gSkip">Nur abhaken, ohne Spielinfos</button>':'<button class="lnk" id="gCancel">Abbrechen</button>'}
+  </div>`;
+}
+function gamesHtml(v){
+  const G=v.g||[];
+  return (G.length?G.map((g,i)=>`<div class="gm"><b>${esc(gameLine(g))}</b>
+    <small>${[g.d?fmtD(g.d):'',g.comp,g.att!=null?g.att+' Zuschauer':'',g.price?g.price+' €':'',g.with?'mit '+g.with:''].filter(Boolean).map(esc).join(' · ')}</small>
+    ${g.note?`<p>${esc(g.note)}</p>`:''}<div class="ga"><button class="gEd" data-i="${i}">Bearbeiten</button><button class="gDel" data-i="${i}">Löschen</button></div></div>`).join('')
+    :`<p style="color:var(--mut);font-size:14px;margin:0 0 8px">✓ Besucht${v.d?' am '+fmtD(v.d):''} – noch keine Spielinfos.</p>`)
+   +`<div class="gact"><button class="btn ghost" id="gAdd">+ ${G.length?'Weiteres Spiel':'Spielinfos eintragen'}</button><button class="lnk" id="bUn">Besuch zurücknehmen</button></div>`;
+}
+function renderGames(s){
+  const v=visits[s.id];
+  if(!draft&&!v)draft={id:s.id,idx:-1,g:{d:today()}};
+  $('#sR').innerHTML=draft?formHtml(s):gamesHtml(v);
+  $('#sheet').classList.toggle('form',!!draft);
+}
+function suggest(inp){
+  const box=inp.parentElement.querySelector('.acl');if(!box)return;
+  const s=S.find(x=>x.id===active);const q=inp.value.trim().toLowerCase();
+  const own=inp.dataset.ac==='club'&&s?groundClubs(s):[];
+  const all=inp.dataset.ac==='club'?CLUBS:COMPS;
+  const rank=n=>own.includes(n)?0:1;
+  const list=[...new Set([...own,...all])].filter(n=>!q||q.split(/\s+/).every(t=>n.toLowerCase().includes(t))).filter(n=>n.toLowerCase()!==q)
+    .sort((a,b)=>rank(a)-rank(b)||(rank(a)?0:own.indexOf(a)-own.indexOf(b))).slice(0,8);
+  box.innerHTML=list.map(n=>`<button type="button" data-v="${esc(n)}">${esc(n)}${own.includes(n)?'<small>spielt hier</small>':''}</button>`).join('');
+}
+function saveGame(){
+  const {id,idx,g}=draft,v=visits[id]||{},games=[...(v.g||[])],c=cleanGame(g);
+  if(idx>=0)games[idx]=c;else games.push(c);
+  games.sort((a,b)=>(a.d||'').localeCompare(b.d||''));
+  const d=games.map(x=>x.d).filter(Boolean).sort()[0]||v.d||null;
+  draft=null;saveVisit(id,{d,g:games,ts:v.ts,src:v.src});
+}
+$('#sR').addEventListener('input',e=>{
+  const k=FK[e.target.id];if(k&&draft){draft.g[k]=e.target.value}
+  if(e.target.dataset.ac)suggest(e.target);
+});
+$('#sR').addEventListener('focusin',e=>{if(e.target.dataset&&e.target.dataset.ac)suggest(e.target)});
+$('#sR').addEventListener('focusout',e=>{if(e.target.dataset&&e.target.dataset.ac)setTimeout(()=>{const b=e.target.parentElement&&e.target.parentElement.querySelector('.acl');b&&(b.innerHTML='')},180)});
+$('#sR').addEventListener('mousedown',e=>{const b=e.target.closest('.acl button');if(!b)return;e.preventDefault();
+  const inp=b.closest('.ac').querySelector('input');inp.value=b.dataset.v;if(draft)draft.g[FK[inp.id]]=b.dataset.v;b.parentElement.innerHTML=''});
+$('#sR').addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t||!active)return;const id=active,v=visits[id];
+  if(t.id==='gSave')saveGame();
+  else if(t.id==='gSkip'){const d=draft&&draft.g.d||today();draft=null;saveVisit(id,{d})}
+  else if(t.id==='gCancel'){draft=null;open(id)}
+  else if(t.id==='gAdd'){draft={id,idx:-1,g:{d:today()}};open(id)}
+  else if(t.classList.contains('gEd')){draft={id,idx:+t.dataset.i,g:{...v.g[+t.dataset.i]}};open(id)}
+  else if(t.classList.contains('gDel')){if(confirm('Dieses Spiel löschen?')){const g=v.g.filter((_,i)=>i!==+t.dataset.i);saveVisit(id,{d:g.map(x=>x.d).filter(Boolean).sort()[0]||v.d||null,g,ts:v.ts,src:v.src})}}
+  else if(t.id==='bUn'){if(confirm('Besuch inklusive aller Spielinfos löschen?'))removeVisit(id)}
+});
 
 /* ---------------- Liste ---------------- */
 let limit=60;
@@ -445,7 +570,7 @@ $('#fp').addEventListener('change',e=>{
 $('#resR').onclick=()=>{Object.assign(F,{st:'all',ab:'yes',club:'all',kap:0,fl:false,q:''});F.bz.clear();F.ug.clear();F.lvl.clear();$('#q').value='';buildFilters();applyFilters()};
 $('#resZ').onclick=()=>{const pts=S.filter(passes).map(s=>s.ll);if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:15});$('#map').scrollIntoView({behavior:'smooth',block:'center'})};
 function item(s){const v=visits[s.id];
-  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${s.v.length?s.v.map(esc).join(', ')+' · ':''}${esc(s.st)}${v&&v.d?' · '+fmtD(v.d):''}</small></div><div class="tick" title="Als besucht markieren"></div></div>`}
+  return `<div class="item${v?' ok':''}" data-id="${s.id}"><div class="t"><b>${esc(s.n)}</b><small>${s.ab?'abgerissen · ':''}${s.v.length?s.v.map(esc).join(', ')+' · ':''}${esc(s.st)}${v&&v.d?' · '+fmtD(v.d):''}${v&&v.g&&v.g.length&&(v.g[0].home||v.g[0].away)?' · '+esc(gameLine(v.g[0]))+(v.g.length>1?' (+'+(v.g.length-1)+')':''):''}</small></div><div class="tick" title="Ground öffnen"></div></div>`}
 function renderList(){
   const L_=S.filter(passes).sort((a,b)=>a.n.localeCompare(b.n,'de'));
   let h='';
@@ -456,20 +581,20 @@ function renderList(){
   $('#list').innerHTML=h;
   $('#more')?.addEventListener('click',()=>{limit+=100;renderList()});
   $('#list').querySelectorAll('.item').forEach(el=>el.onclick=e=>{const id=el.dataset.id;
-    if(e.target.closest('.tick')){visits[id]?removeVisit(id):saveVisit(id,{d:today()});return}
     open(id);const s=S.find(x=>x.id===id);map.setView(s.ll,16);$('#map').scrollIntoView({behavior:'smooth'})});
 }
 function refresh(){
   const nG=S.filter(s=>visits[s.id]).length,all=new Set(S.map(s=>s.st)),nS=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)).size;
   $('#sG').textContent=nG;$('#tG').textContent=S.length;$('#bG').style.width=(S.length?100*nG/S.length:0)+'%';
   $('#sS').textContent=nS;$('#tS').textContent=all.size;$('#bS').style.width=(all.size?100*nS/all.size:0)+'%';
+  $('#nGm').textContent=Object.values(visits).reduce((n,x)=>n+((x&&x.g)?x.g.length:0),0);
   applyFilters();
   if(active)open(active);
   const X=S.filter(s=>s.kx&&!visits[s.id]);
   $('#imp').hidden=!X.length;$('#imp').textContent=`Meine ${X.length} Europlan-Kreuze als besucht übernehmen`;
   $('#imp').onclick=async()=>{for(const s of X)await saveVisit(s.id,{d:null,src:'europlan'},true);refresh()};
 }
-function setData(grounds){S=grounds;buildFilters();drawMarkers();refresh()}
+function setData(grounds){S=grounds.filter(g=>g.url);buildSuggest();buildFilters();drawMarkers();refresh()}
 applyTheme();
 window.__setData=setData; // nur für lokale Vorschau ohne Firebase
 
@@ -494,7 +619,7 @@ try{
     $('#bOut').onclick=()=>signOut(auth);
     const ref=doc(db,PROG_COL,u.uid);
     saveVisit=async(id,v,quiet)=>{
-      const val={d:v.d||null,ts:Date.now(),...(v.src?{src:v.src}:{})};
+      const val={d:v.d||null,ts:v.ts||Date.now(),...(v.src?{src:v.src}:{}),...(v.g&&v.g.length?{g:v.g}:{})};
       visits={...visits,[id]:val};if(!quiet)refresh();
       try{await updateDoc(ref,{['v.'+id]:val,upd:serverTimestamp()})}
       catch(e){if(e.code==='not-found')await setDoc(ref,{v:{[id]:val},upd:serverTimestamp()},{merge:true});else setSync('Speichern fehlgeschlagen ('+e.code+')')}
@@ -543,6 +668,9 @@ match /gh_progress/{uid} {
   }
 }catch(e){
   console.error(e);$('#sync').textContent='Firebase nicht erreichbar';
+  // Nur lokale Vorschau ohne Firebase: Besuche nur im Speicher
+  saveVisit=async(id,v)=>{visits={...visits,[id]:{d:v.d||null,ts:v.ts||Date.now(),...(v.g&&v.g.length?{g:v.g}:{})}};refresh()};
+  removeVisit=async id=>{const c={...visits};delete c[id];visits=c;refresh()};
 }
 </script>
 </body>
