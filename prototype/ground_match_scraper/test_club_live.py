@@ -5,7 +5,7 @@ from datetime import datetime
 from unittest.mock import patch, Mock
 
 from club_live import (BERLIN, LookupError, StopLookup, discover_teams, lookup_ground,
-                       page_url, parse_page, validate_config)
+                       page_url, parse_page, validate_config, resolve_club, search_url, club_label, configured_ground, ClubFetcher)
 from build_live_config import make_config
 from api import upcoming
 
@@ -96,6 +96,67 @@ class ClubTests(unittest.TestCase):
     def test_config_disallows_external_club(self):
         with self.assertRaises(ValueError):
             make_config(GROUNDS,{"ep1":["https://evil.test/verein/test/-/id/ABCDEFGHIJKLMNOPQRST"]})
+
+class OnDemandTests(unittest.TestCase):
+    def result(self, *rows):
+        return ('<div id="clublist">'+''.join(
+            f'<a href="{url}"><p class="name">{name}</p><p class="sub">{location}</p></a>'
+            for url,name,location in rows)+'</div>').encode("utf-8")
+
+    def test_exact_name_and_hamburg_only(self):
+        second = CLUB.replace("ABCDEFGHIJKLMNOPQRST","ZYXWVUTSRQPONMLKJIHG")
+        self.assertEqual(resolve_club(self.result((CLUB,"Test SV","22529 Hamburg"),
+            (second,"Test SV","24103 Kiel")), "Test SV 1920"), CLUB)
+        self.assertIsNone(resolve_club(self.result((CLUB,"Test SV","22529 Hamburg"),
+            (second,"Test SV","22001 Hamburg")), "Test SV 1920"))
+
+    def test_dynamic_lookup_only_selected_ground(self):
+        data={"grounds":[{**GROUNDS["grounds"][0],"v":["Test SV 1920 II","Test SV 1920 - Frauen"]},
+                         {**GROUNDS["grounds"][1],"v":["Fremder Verein"]}]}
+        cfg=make_config(data,{},include_candidates=True)
+        self.assertEqual(cfg["club_candidates"]["ep1"],["Test SV 1920"])
+        requested=[]
+        def read(url):
+            requested.append(url)
+            if url==search_url("Test SV 1920"):
+                return self.result((CLUB,"Test SV","22529 Hamburg"))
+            if url==CLUB:
+                return roster((TEAM,"Herren"),(TEAM2,"A-Junioren"))
+            return page(row(1,"20.12.2026 - 13:00",VENUE))
+        res=lookup_ground("ep1",cfg,read,NOW)
+        self.assertEqual(len(requested),3)
+        self.assertEqual(res["coverage"]["club_searches"],1)
+        self.assertEqual([x["id"] for x in res["grounds"]["ep1"]],["M1"])
+
+    def test_no_club_no_requests(self):
+        cfg=make_config(GROUNDS,{},include_candidates=True)
+        self.assertTrue(configured_ground(cfg,"ep1"))
+        result=lookup_ground("ep1",cfg,lambda _:self.fail("Unexpected source request"),NOW)
+        self.assertEqual(result["coverage"]["pages"],0)
+        self.assertTrue(result["warnings"])
+
+    def test_ambiguous_search_no_club_schedule(self):
+        cfg=make_config({"grounds":[{**GROUNDS["grounds"][0],"v":["Test SV"]}]},{},include_candidates=True)
+        calls=[]
+        result=lookup_ground("ep1",cfg,lambda url:calls.append(url) or self.result(),NOW)
+        self.assertEqual(calls,[search_url("Test SV")])
+        self.assertEqual(result["coverage"]["pages"],0)
+
+    def test_source_denial_stops_other_requests(self):
+        cfg=make_config({"grounds":[{**GROUNDS["grounds"][0],"v":["Test SV","Other SV"]}]},{},include_candidates=True)
+        calls=[]
+        def read(url):
+            calls.append(url)
+            raise StopLookup("Quellzugriff nicht möglich")
+        res=lookup_ground("ep1",cfg,read,NOW)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(res["coverage"]["pages"],0)
+
+    def test_external_search_rejected(self):
+        with self.assertRaises(ValueError):
+            ClubFetcher().get("https://evil.example/suche/-/text/Test")
+        with self.assertRaises(ValueError):
+            ClubFetcher().get("https://www.fussball.de/suche/-/text/Test/other")
 
 class AuthTests(unittest.TestCase):
     def test_disabled_default(self):

@@ -105,8 +105,9 @@ noch erforderlich. Den lokalen Bericht nicht in Git committen oder veröffentlic
 
 Die öffentliche Vereinsseite liefert Mannschafts-IDs; der sichtbare
 Vereinsspielplan bietet einen Spielstättenfilter. Die Suche fragt lediglich
-bestätigte Nutzer-Zuordnungen eines Grounds ab, nicht sämtliche Hamburger
-Staffeln. Sie berücksichtigt bis zu zwei Vereine, maximal 40 Mannschaften je
+bestätigte Vereinszuordnungen und bei Bedarf bis zu drei öffentliche
+Vereinssuchen anhand der privaten Vereinsnamen des ausgewählten Grounds ab,
+nicht sämtliche Hamburger Staffeln. Sie berücksichtigt bis zu zwei Vereine, maximal 40 Mannschaften je
 Verein, vier Spielplanseiten je Verein, 63 Tage Vorschau und ein Abfragebudget
 von 45 Sekunden. Strikte Zuordnung über die Spielstätte, nicht allein über den
 Heimverein. Die ersten fünf gefundenen zukünftigen Spiele werden ausgegeben,
@@ -126,11 +127,16 @@ ein JSON-Objekt mit Ground-ID als Schlüssel und einer Liste bestätigter
 öffentlicher Vereinsseiten als Wert. Konfiguration generieren:
 
 ```bash
-python build_live_config.py --grounds /pfad/grounds-hamburg-details.json --club-map /pfad/club-map-private.json --output gh-hh-live-config.json
+python build_live_config.py --grounds /pfad/grounds-hamburg-details.json --club-map /pfad/club-map-private.json --all --output gh-hh-live-config.json
 ```
 
-Der Generator behält alle aktiven Grounds zur sicheren Platzunterscheidung,
-auch wenn für die Live-Suche zunächst nur ausgewählte Grounds freigegeben sind.
+Mit --all sind alle aktiven Grounds freigegeben. Ohne zugehörige Vereinsnamen
+oder einen eindeutigen Suchtreffer kann kein Spielplan abgefragt werden.
+Ehemalige und zukünftige Nutzer sowie Plätze an derselben genauen Adresse
+dienen nur als fallback; die Spielstätte eines Spiels muss exakt passen.
+Nur ein Klick des freigegebenen Firebase-Kontos startet eine Abfrage.
+Keine zeitgesteuerte Aktualisierung; Wiederholungen können 30 Minuten lang
+das private Ergebnis aus dem Arbeitsspeicher verwenden.
 
 ### Deployment und Verbindungstest
 

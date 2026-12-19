@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 
 # Vercel's Python runtime packages reachable project files.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from club_live import ClubFetcher, NoRedirect, lookup_ground, validate_config
+from club_live import ClubFetcher, NoRedirect, lookup_ground, validate_config, configured_ground
 
 CACHE_SECONDS = 30 * 60
 MAX_CACHE = 32
@@ -103,20 +103,18 @@ def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False):
                 return 503,{"error":"Das Zeitfenster des privaten Tests ist abgelaufen."}
             # Only the first confirmed club, at most four plan pages.
             # Keep all grounds for exact pitch disambiguation.
-            config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}}
+            config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}, "club_candidates":{}}
         result = lookup_ground(gid,config,reader_factory().get)
         if private_test:
             result={**result,"scope":"private-test","warnings":[
                 *result.get("warnings",[]),
                 "Begrenzter privater Test: nur ein zugeordneter Verein geprüft."]}
-        # Successful ordinary reads may be cached; cache even failures
-        # during the private test to avoid repeating source requests.
-        # Results, including partial ones, always say incomplete.
-        if result["coverage"]["pages"] or private_test:
-            with _lock:
-                _cache[key] = (time.monotonic(),result)
-                while len(_cache)>MAX_CACHE:
-                    del _cache[min(_cache,key=lambda k:_cache[k][0])]
+        # Cache both successful and failed bounded lookups; no background
+        # refresh and no repeated source requests after a blocked response.
+        with _lock:
+            _cache[key] = (time.monotonic(),result)
+            while len(_cache)>MAX_CACHE:
+                del _cache[min(_cache,key=lambda k:_cache[k][0])]
         return 200,{**result,"cached":False}
     finally:
         with _lock:
@@ -191,9 +189,9 @@ class handler(BaseHTTPRequestHandler):
             # source, expose account identifiers or return private ground data.
             return self._reply(200,{"schema_version":1,"mode":"connection-check",
                 "authenticated":True,"live_enabled":live_allowed(gid),
-                "ground_configured":gid in config["club_urls"]},origin)
-        if gid not in config["club_urls"]:
-            return self._reply(404,{"error":"Für diesen Ground fehlt noch eine bestätigte Vereinszuordnung."},origin)
+                "ground_configured":configured_ground(config,gid)},origin)
+        if not configured_ground(config,gid):
+            return self._reply(404,{"error":"Dieser Ground ist nicht Teil der aktiven Ground-Datei."},origin)
         try:
             status,body=fetch_or_cache(gid,config,private_test=(
                 os.environ.get("GH_LIVE_ENABLED")!="1"))
