@@ -2,7 +2,8 @@
 
 Experiment im separaten Branch, ohne Änderungen am produktiven Deployment oder an
 Firestore. Keine Spielplan-HTML, Spielplandaten, Grounddaten oder Zugangsdaten
-werden in Git veröffentlicht. Der Import ist eine Vorschau, **keine Live-Suche**.
+werden in Git veröffentlicht. Neben dem Offline-Import ist eine private,
+standardmäßig deaktivierte Live-Schnittstelle vorbereitet.
 
 ## Installation und Tests
 
@@ -10,8 +11,8 @@ Python 3.10+ (`tzdata` insbesondere unter Windows); Node.js 22+ für die JS-Test
 
 ```bash
 cd prototype/ground_match_scraper
-python -m pip install lxml tzdata
-python -m unittest -v test_ground_matches.py
+python -m pip install -r requirements.txt
+python -m unittest -v
 node --test ground-match-preview.test.mjs
 ```
 
@@ -99,10 +100,71 @@ Die Tests prüfen Python-Logik, JS-Berichtsverarbeitung und die Ereignisverdraht
 mit einer einfachen DOM-Testattrappe; ein echter Browser-/Firebase-Test bleibt
 noch erforderlich. Den lokalen Bericht nicht in Git committen oder veröffentlichen.
 
+## Private Live-Suche (Vercel Hobby)
+
+Die öffentliche Vereinsseite liefert Mannschafts-IDs; der sichtbare
+Vereinsspielplan bietet einen Spielstättenfilter. Die Suche fragt lediglich
+bestätigte Nutzer-Zuordnungen eines Grounds ab, nicht sämtliche Hamburger
+Staffeln. Sie berücksichtigt bis zu zwei Vereine, maximal 40 Mannschaften je
+Verein, vier Spielplanseiten je Verein, 63 Tage Vorschau und ein Abfragebudget
+von 45 Sekunden. Strikte Zuordnung über die Spielstätte, nicht allein über den
+Heimverein. Die ersten fünf gefundenen zukünftigen Spiele werden ausgegeben,
+auch wenn die Erfassung nicht vollständig ist. Fremde Vereine, spätere Termine
+und Spiele jenseits der Seitenlimits können fehlen. Bei unklarer Spielstätte
+wird kein Treffer geraten. Bei 401/403/429 werden weitere Abrufe gestoppt.
+
+Voraussetzung für die Inbetriebnahme: geeignete Erlaubnis zur automatisierten
+Nutzung und Anzeige der Quelldaten entsprechend den DFB-Nutzungsbedingungen.
+Kein automatischer Crawler, kein Zeitplan, keine öffentlichen Datenexports.
+
+### Private Konfiguration
+
+Die Ground- und Vereinsliste nur lokal bzw. als private Vercel-Variable
+verwalten, nie in Git oder den statischen GitHub-Pages-Dateien. Die Clubmap ist
+ein JSON-Objekt mit Ground-ID als Schlüssel und einer Liste bestätigter
+öffentlicher Vereinsseiten als Wert. Konfiguration generieren:
+
+```bash
+python build_live_config.py --grounds /pfad/grounds-hamburg-details.json --club-map /pfad/club-map-private.json --output gh-hh-live-config.json
+```
+
+Der Generator behält alle aktiven Grounds zur sicheren Platzunterscheidung,
+auch wenn für die Live-Suche zunächst nur ausgewählte Grounds freigegeben sind.
+
+### Deployment (noch nicht ausgeführt)
+
+1. Vercel-Projekt mit GitHub verbinden, Branch
+   `prototype/ground-match-scraper`, Root Directory
+   `prototype/ground_match_scraper`, ohne Framework-Preset und auf dem
+   kostenlosen Hobby-Tarif (bei persönlicher, nichtkommerzieller Nutzung).
+   Keine kostenpflichtigen Erweiterungen buchen.
+2. Private Vercel-Umgebungsvariablen setzen:
+   - `GH_MATCH_CONFIG`: vollständiger Inhalt der generierten JSON-Datei.
+   - `GH_ALLOWED_UIDS`: kommagetrennte Firebase-UIDs der freigegebenen Konten
+     (nicht die E-Mail-Adressen; aus Firebase Authentication).
+   - `GH_FIREBASE_WEB_API_KEY`: Web-API-Key des bestehenden Firebase-Projekts.
+   - `GH_FRONTEND_ORIGIN`: `https://bjarne2502.github.io` (Standard), für
+     lokalen Test alternativ `http://localhost:8000`.
+   - `GH_LIVE_ENABLED`: zunächst nicht setzen bzw. `0`; erst nach Klärung
+     der Datennutzung explizit auf `1` setzen und neu deployen.
+3. Erst nach geprüfter Bereitstellung im Entwicklungsbranch in `index.html`
+   `GH_MATCH_ENDPOINT` auf die exakte eigene HTTPS-Vercel-Adresse mit Pfad
+   `/api/upcoming` setzen. Diese URL muss vor der Tokenweitergabe geprüft sein.
+   Standardmäßig bleibt das Feld leer (nur Offline-Import).
+4. Lokal testen; erst nach Freigabe und geprüftem Firebase-/Browser-Test in
+   main übernehmen. Es sind keine neuen Firestore-Regeln erforderlich.
+
+Die Schnittstelle prüft vorhandene Firebase-ID-Tokens gegen das Firebase-Projekt
+und eine explizite UID-Freigabeliste. CORS beschränkt den Browserursprung.
+Backend und Browser halten erfolgreiche Suchergebnisse 30 Minuten im
+Arbeitsspeicher; der Servercache und das Anfragelimit gelten pro Instanz und
+sind nicht dauerhaft. Die Funktion darf bei Hobby-Kontingenten ausfallen;
+ein kostenloser Betrieb bei beliebig hoher Auslastung ist nicht garantiert.
+
 ## Noch offen
 
-Vollständige Staffelerfassung einschließlich Gast- und neutraler Spielstätten,
-ein verlässlicher aktueller Datenzugang für systematische Abfragen,
-Spielverlegungen/Aktualisierung, manuelle Aliasbestätigung und Prüfung der
-verbleibenden Venue-Varianten. Erst anschließend wäre ein zentraler, authentifizierter
-Datenspeicher mit regelmäßiger Aktualisierung sinnvoll.
+Vercel-Deployment und Ende-zu-Ende-Test mit echtem Firebase-Konto,
+Nutzungsfreigabe der Quelle, Vereinszuordnungen für weitere Grounds,
+mehrere Stadion-/Platzvarianten und die Vollständigkeit außerhalb des
+begrenzten Suchbereichs. Tests nutzen lokale Fixtures und eine DOM-Testattrappe;
+sie ersetzen keinen produktiven Browser- oder Deployment-Test.

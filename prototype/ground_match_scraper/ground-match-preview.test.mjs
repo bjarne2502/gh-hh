@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseReport, upcomingMatches, safeMatchUrl, renderGroundMatches, resetGroundMatches} from './ground-match-preview.js';
+import {parseReport, upcomingMatches, safeMatchUrl, renderGroundMatches, resetGroundMatches, configureLiveLookup} from './ground-match-preview.js';
 
 const NOW = Date.parse('2026-12-19T13:00:00+01:00');
 const fixture = (n, date, id='g1') => ({
@@ -79,4 +79,36 @@ test('ground panel imports a file, switches ground, removes report, validates ma
   assert.equal(container.hidden,true);
   assert.equal(container.children.length,0);
   resetGroundMatches();
+});
+
+
+test('live lookup requests selected ground with Firebase token and reuses result',async()=>{
+  globalThis.document={createElement:tag=>new El(tag)};
+  resetGroundMatches();
+  const oldFetch=globalThis.fetch;
+  let calls=0;
+  try {
+    assert.throws(()=>configureLiveLookup('https://evil.test/api/upcoming',()=> 'secret'));
+    configureLiveLookup('https://example.vercel.app/api/upcoming',async()=> 'test-token');
+    globalThis.fetch=async(url,options)=>{
+      calls++;
+      assert.equal(url,'https://example.vercel.app/api/upcoming?ground=g1');
+      assert.equal(options.headers.Authorization,'Bearer test-token');
+      assert.equal(options.redirect,'error');
+      return {ok:true,json:async()=>({...reportWith([fixture(1,time(1))]),mode:'live',coverage:{pages:1},warnings:[]})};
+    };
+    const container=new El();
+    renderGroundMatches(container,{id:'g1'});
+    await container.querySelector('.gh-next-toggle').fire('click');
+    await new Promise(setImmediate);
+    assert.equal(calls,1);
+    assert.equal(container.all('.gh-next-row').length,1);
+    await container.querySelector('.gh-next-toggle').fire('click');
+    await container.querySelector('.gh-next-toggle').fire('click');
+    assert.equal(calls,1);
+  } finally {
+    resetGroundMatches();
+    configureLiveLookup('',null);
+    globalThis.fetch=oldFetch;
+  }
 });

@@ -1,5 +1,5 @@
-// Experiment: display a private, manually imported report without any network
-// requests, localStorage writes or Firebase changes.
+// Ground match preview and optional explicitly configured private live lookup.
+// No play schedules are stored in localStorage or sent to Firebase.
 const DATE_FORMAT = new Intl.DateTimeFormat('de-DE', {
   timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric'
 });
@@ -51,7 +51,9 @@ export function parseReport(raw) {
     }
     grounds.set(id, matches);
   }
-  return {timestamp, complete: false, grounds, total};
+  return {timestamp, complete: false, grounds, total, mode: raw.mode === "live" ? "live" : "import",
+          warnings: Array.isArray(raw.warnings) ? raw.warnings.filter(x=>typeof x==="string").slice(0,5) : [],
+          coverage: raw.coverage && typeof raw.coverage==="object" ? raw.coverage : null};
 }
 
 export function upcomingMatches(report, groundID, now = Date.now()) {
@@ -67,6 +69,75 @@ let expanded = false;
 let current = null;
 let error = '';
 let importVersion = 0;
+const LIVE_CACHE_MS = 30 * 60 * 1000;
+let liveSettings = null;
+const liveCache = new Map();
+let liveRequest = null;
+let liveError = "";
+
+export function configureLiveLookup(endpoint, tokenProvider) {
+  // Endpoint is a deployment setting, never an address from a report or
+  // arbitrary user input. Tokens are transmitted only to the reviewed URL.
+  if (!endpoint) { liveSettings = null; return; }
+  const url = new URL(endpoint);
+  if (url.protocol !== 'https:' || !url.hostname.endsWith('.vercel.app') ||
+      url.username || url.password || url.port || url.search || url.hash ||
+      url.pathname !== '/api/upcoming' || typeof tokenProvider !== 'function') {
+    throw new Error('Ungültiger Live-Suchdienst');
+  }
+  liveSettings = {endpoint: url.href, tokenProvider};
+}
+
+function cachedLive(id) {
+  const cached = liveCache.get(id);
+  if (!cached || Date.now() - cached.received >= LIVE_CACHE_MS) return null;
+  return cached.report;
+}
+
+function stopLive() {
+  const request = liveRequest;
+  liveRequest = null;
+  request?.controller.abort();
+}
+
+async function requestLive() {
+  if (!current || !liveSettings || current.ground.ab) return;
+  const id = current.ground.id;
+  if (cachedLive(id) || liveRequest?.id === id) return;
+  stopLive();
+  const controller = new AbortController();
+  const request = {id, controller};
+  liveRequest = request;
+  liveError = '';
+  render();
+  const timer = setTimeout(()=>controller.abort(), 55000);
+  try {
+    const token = await liveSettings.tokenProvider();
+    if (liveRequest !== request) return;
+    if (!token) throw new Error('Bitte zuerst anmelden.');
+    const url = new URL(liveSettings.endpoint);
+    url.searchParams.set('ground', id);
+    const response = await fetch(url.href, {headers:{Authorization:'Bearer '+token},
+      signal: controller.signal, cache:'no-store', credentials:'omit', redirect:'error'});
+    let body;
+    try { body = await response.json(); } catch { throw new Error('Spielplansuche nicht verfügbar.'); }
+    if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Spielplansuche fehlgeschlagen.');
+    const next = parseReport(body);
+    if (next.mode !== 'live' || !next.grounds.has(id) || [...next.grounds.keys()].some(k=>k!==id)) {
+      throw new Error('Unerwartete Antwort des Spielplandienstes.');
+    }
+    if (liveRequest !== request) return;
+    // Do not cache a complete fetch failure as an empty schedule.
+    if (next.coverage?.pages > 0) liveCache.set(id, {report:next, received:Date.now()});
+    else liveError = next.warnings[0] || 'Keine Spielplanseite abrufbar.';
+    if (liveCache.size > 32) liveCache.delete(liveCache.keys().next().value);
+  } catch(e) {
+    if (liveRequest === request) liveError = e.name === 'AbortError' ? 'Zeitlimit erreicht. Bitte erneut versuchen.' : String(e.message || e).slice(0,240);
+  } finally {
+    clearTimeout(timer);
+    if (liveRequest === request) { liveRequest = null; render(); }
+  }
+}
 
 function element(tag, className, value) {
   const el = document.createElement(tag);
@@ -89,24 +160,34 @@ function render() {
     expanded = !expanded;
     render();
     container.querySelector('.gh-next-toggle')?.focus();
+    if (expanded && liveSettings && !cachedLive(ground.id)) requestLive();
   });
   container.append(toggle);
   if (!expanded) return;
   const panel = element('section', 'gh-next-panel');
   panel.id = 'gh-next-panel';
   panel.setAttribute('aria-label', 'Nächste Spiele');
+  const foundLive = cachedLive(ground.id);
+  const showing = foundLive || report;
   const message = element('p', 'gh-next-caption');
-  if (report) {
-    message.textContent = 'Importierte Stichprobe · Stand ' + DATE_FORMAT.format(report.timestamp)
-      + ', ' + TIME_FORMAT.format(report.timestamp) + ' Uhr · Nicht vollständig';
+  if (showing) {
+    message.textContent = (foundLive ? 'Vereinssuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
+      + ', ' + TIME_FORMAT.format(showing.timestamp) + ' Uhr · Nicht vollständig';
+  } else if (liveSettings) {
+    message.textContent = 'Live-Suche nur nach bestätigten Vereinszuordnungen.';
   } else {
     message.textContent = 'Noch keine Spieldaten geladen. Importiere einen lokalen Spielplanbericht.';
   }
   panel.append(message);
-  if (report) {
-    const matches = upcomingMatches(report, ground.id);
+  if (liveRequest?.id === ground.id) {
+    const loading = element('p','gh-next-caption','Spielpläne werden abgerufen …');
+    loading.setAttribute('role','status');
+    panel.append(loading);
+  }
+  if (showing) {
+    const matches = upcomingMatches(showing, ground.id);
     if (!matches.length) {
-      panel.append(element('p', 'gh-next-caption', 'Keine kommenden Spiele in dieser Stichprobe. Das bedeutet nicht, dass hier keine Spiele stattfinden.'));
+      panel.append(element('p', 'gh-next-caption', foundLive ? 'Keine Spiele in den geprüften Vereinsplänen gefunden. Weitere Spiele sind möglich.' : 'Keine kommenden Spiele in dieser Stichprobe. Das bedeutet nicht, dass hier keine Spiele stattfinden.'));
     } else {
       const list = element('ul', 'gh-next-list');
       for (const match of matches) {
@@ -127,7 +208,17 @@ function render() {
       panel.append(list);
     }
   }
+  if (foundLive?.warnings.length) panel.append(element('p','gh-next-caption',foundLive.warnings.join(' · ')));
+  if (foundLive?.coverage?.ambiguous) panel.append(element('p','gh-next-caption','Einzelne Spielstätten konnten nicht eindeutig zugeordnet werden.'));
   const controls = element('div', 'gh-next-controls');
+  if (liveSettings && !foundLive && !liveRequest) {
+    const retry = element('button','gh-next-clear','Live suchen');
+    retry.type = 'button'; retry.addEventListener('click',requestLive); controls.append(retry);
+  }
+  if (liveError) {
+    const alert = element('p','gh-next-error',liveError);
+    alert.setAttribute('role','alert'); panel.append(alert);
+  }
   const label = element('label', 'gh-next-import', report ? 'Anderen Bericht laden' : 'Spielplanbericht laden');
   const input = element('input');
   input.type = 'file'; input.accept = '.json,application/json';
@@ -166,7 +257,7 @@ function render() {
 
 export function renderGroundMatches(container, ground) {
   if (!container) return;
-  if (current?.ground.id !== ground.id) { expanded = false; error = ''; }
+  if (current?.ground.id !== ground.id) { stopLive(); expanded = false; error = ''; liveError = ''; }
   current = {container, ground};
   render();
 }
@@ -174,6 +265,7 @@ export function renderGroundMatches(container, ground) {
 // Forget an imported report if authentication changes or the user signs out.
 export function resetGroundMatches() {
   current?.container.replaceChildren();
+  stopLive(); liveCache.clear(); liveError = '';
   importVersion++;
   report = null;
   expanded = false;

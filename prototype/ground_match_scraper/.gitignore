@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 *.html
 *.json
+!vercel.json
+.env*
+.vercel/

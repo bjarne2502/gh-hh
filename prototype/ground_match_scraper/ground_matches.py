@@ -128,7 +128,7 @@ def match_id(url: str) -> str:
 
 
 def parse_plan(source: bytes, now: datetime, exclusions: dict | None = None) -> list[dict]:
-    doc = html.fromstring(source)
+    doc = html.fromstring(source, parser=html.HTMLParser(encoding="utf-8"))
     categories = doc.xpath(f'//div[{by_class("stage-profile-content")}]/p[{by_class("subline")}][1]')
     category = text(categories[0]).split("|")[0].strip() if categories else ""
     table = doc.xpath('//*[@id="id-team-matchplan-table"]//tbody')
@@ -186,7 +186,7 @@ def parse_plan(source: bytes, now: datetime, exclusions: dict | None = None) -> 
 
 
 def parse_detail(source: bytes) -> dict:
-    doc = html.fromstring(source)
+    doc = html.fromstring(source, parser=html.HTMLParser(encoding="utf-8"))
     stage = doc.xpath(f'//div[{by_class("stage-header")}]')
     if not stage:
         raise ValueError("Spielkopf fehlt")

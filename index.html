@@ -228,7 +228,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script type="module">
-import { renderGroundMatches, resetGroundMatches } from "./prototype/ground_match_scraper/ground-match-preview.js";
+import { renderGroundMatches, resetGroundMatches, configureLiveLookup } from "./prototype/ground_match_scraper/ground-match-preview.js";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA50K0303f4EMcJXRtAq0B_DQW_CZ_VhU4",
   authDomain: "hamburg-abhaken.firebaseapp.com",
@@ -238,6 +238,8 @@ const FIREBASE_CONFIG = {
   appId: "1:249135371861:web:22ca5bd21def62852326dc"
 };
 const DATA_DOC=['gh_data','hamburg'], PROG_COL='gh_progress';
+// Leave disabled until the private Vercel endpoint has been deployed and verified.
+const GH_MATCH_ENDPOINT='';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -606,6 +608,8 @@ try{
   const {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithEmailAndPassword,signOut}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
   const {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,updateDoc,deleteField,onSnapshot,serverTimestamp}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
   const app=initializeApp(FIREBASE_CONFIG),auth=getAuth(app);
+  try { configureLiveLookup(GH_MATCH_ENDPOINT,()=>auth.currentUser?.getIdToken()); }
+  catch(e) { console.warn("Spielplansuche nicht konfiguriert"); }
   const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
   const setSync=t=>$('#sync').textContent=t;
 

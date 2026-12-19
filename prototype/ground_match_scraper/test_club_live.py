@@ -1,0 +1,135 @@
+import io
+import json
+import unittest
+from datetime import datetime
+from unittest.mock import patch
+
+from club_live import (BERLIN, LookupError, StopLookup, discover_teams, lookup_ground,
+                       page_url, parse_page, validate_config)
+from build_live_config import make_config
+from api import upcoming
+
+NOW = datetime(2026,12,19,19,0,tzinfo=BERLIN)
+CLUB = "https://www.fussball.de/verein/test/-/id/ABCDEFGHIJKLMNOPQRST"
+TEAM = "ABCDEFGHIJKLMNOPQRST1"
+TEAM2 = "ABCDEFGHIJKLMNOPQRST2"
+START, END = "2026-12-19", "2027-02-20"
+
+def roster(*teams):
+    vals = "".join(f'<div class="item"><h4><a href="https://www.fussball.de/mannschaft/test/-/saison/2627/team-id/{tid}">{cat} - Test Team</a></h4></div>' for tid,cat in teams)
+    return ('<div class="items">'+vals+'</div>').encode()
+
+def row(n,day,venue="",category="Herren",status=""):
+    return f'''<tr class="row-headline visible-small"><td>{day} Uhr | {category} | Testliga</td></tr>
+      <tr class="row-competition"><td>Testliga</td></tr>
+      <tr><td><div class="club-name">Test Ü40</div></td><td><div class="club-name">Gast</div></td>
+      <td>{status}</td><td class="column-detail"><a href="https://www.fussball.de/spiel/test/-/spiel/M{n}">Spiel</a></td></tr>
+      {f'<tr class="row-venue"><td>{venue}</td></tr>' if venue else ''}'''
+
+def page(rows,final=True,offset=0,teams=TEAM,wrap=True):
+    fragment = '<div id="id-club-matchplan-table"><table><tbody>'+rows+'</tbody></table></div>' if wrap else rows
+    return json.dumps({"success":True,"html":fragment,"lastIndex":offset+9,
+      "final":final,"verification":{"datum-von":START,"datum-bis":END,"team-id":teams,
+      "show-venues":"true","match-type":"-1"}},ensure_ascii=False).encode()
+
+VENUE="Kunstrasenplatz, Testplatz, Teststraße 12, 22529 Hamburg"
+GROUNDS={"grounds":[{"id":"ep1","n":"Testplatz","ug":"Kunstrasen","url":True,
+                     "det":{"adr":"Teststr. 12, 22529 Hamburg"}},
+                    {"id":"ep2","n":"Testplatz 2","ug":"Kunstrasen","url":True,
+                     "det":{"adr":"Teststr. 12, 22529 Hamburg"}}]}
+
+class ClubTests(unittest.TestCase):
+    def test_discovery_age_categories(self):
+        self.assertEqual(discover_teams(roster((TEAM,"Herren Ü40"),(TEAM2,"B-Junioren"))),[TEAM])
+        self.assertEqual(discover_teams(roster((TEAM,"A-Juniorinnen"),(TEAM2,"Frauen"))),[TEAM,TEAM2])
+        with self.assertRaises(LookupError):
+            discover_teams(b'<html>Unavailable</html>')
+
+    def test_inline_venue_no_detail_request_needed(self):
+        data=page(row(1,"20.12.2026 - 13:00",VENUE)+row(2,"21.12.2026 - 13:00",VENUE,"B-Junioren")+
+                  row(3,"22.12.2026 - 13:00",VENUE,status="Absetzung"))
+        matches,excluded,final=parse_page(data,NOW,[TEAM],START,END,0)
+        self.assertEqual(len(matches),1)
+        self.assertEqual(matches[0]["home"],"Test Ü40")
+        self.assertEqual(matches[0]["venue"]["name"],"Testplatz")
+        self.assertTrue(final)
+        self.assertIn("M3",excluded)
+
+    def test_filter_echo_required(self):
+        with self.assertRaises(LookupError):
+            parse_page(page(row(1,"20.12.2026 - 13:00",VENUE),teams=TEAM2),NOW,[TEAM],START,END,0)
+
+    def test_pagination_fragment_and_max_five(self):
+        rows1="".join(row(i,f"{19+i}.12.2026 - 13:00",VENUE) for i in range(1,5))
+        rows2="".join(row(i,f"{19+i}.12.2026 - 13:00",VENUE) for i in range(4,8))
+        cfg=make_config(GROUNDS,{"ep1":[CLUB]})
+        requested=[]
+        def read(url):
+            requested.append(url)
+            if url==CLUB:return roster((TEAM,"Herren"))
+            if "/offset/0" in url:return page(rows1,False)
+            if "/offset/10" in url:return page(rows2,True,10,wrap=False)
+            self.fail(url)
+        result=lookup_ground("ep1",cfg,read,NOW)
+        self.assertEqual(len(requested),3)
+        self.assertEqual(result["coverage"]["fixtures"],7)
+        self.assertEqual([x["id"] for x in result["grounds"]["ep1"]],["M1","M2","M3","M4","M5"])
+        self.assertFalse(result["complete"])
+
+    def test_ambiguous_never_assigned(self):
+        cfg=make_config(GROUNDS,{"ep1":[CLUB]})
+        result=lookup_ground("ep1",cfg,lambda url:roster((TEAM,"Herren")) if url==CLUB else page(
+            row(1,"20.12.2026 - 13:00",VENUE.replace("Testplatz,","Testplatz 1,"))),NOW)
+        self.assertEqual(result["grounds"]["ep1"],[])
+        self.assertEqual(result["coverage"]["ambiguous"],1)
+
+    def test_stop_and_unknown_mapping(self):
+        cfg=make_config(GROUNDS,{"ep1":[CLUB]})
+        def fail(_):raise StopLookup("Quellzugriff nicht möglich")
+        result=lookup_ground("ep1",cfg,fail,NOW)
+        self.assertEqual(result["coverage"]["pages"],0)
+        self.assertEqual(len(result["warnings"]),1)
+        with self.assertRaises(KeyError):
+            lookup_ground("ep2",cfg,fail,NOW)
+
+    def test_config_disallows_external_club(self):
+        with self.assertRaises(ValueError):
+            make_config(GROUNDS,{"ep1":["https://evil.test/verein/test/-/id/ABCDEFGHIJKLMNOPQRST"]})
+
+class AuthTests(unittest.TestCase):
+    def test_disabled_default(self):
+        with patch.dict(upcoming.os.environ,{},clear=True):
+            self.assertIsNone(upcoming.settings())
+
+    def test_authorizes_only_firebase_validated_allowlist(self):
+        class Reply(io.BytesIO):
+            def __enter__(self):return self
+            def __exit__(self,*args):self.close()
+        class Opener:
+            def __init__(self,result):self.result=result;self.calls=0
+            def open(self,req,timeout):
+                self.calls+=1
+                assert req.full_url.startswith("https://identitytoolkit.googleapis.com/")
+                assert "idToken" in json.loads(req.data)
+                return Reply(json.dumps(self.result).encode())
+        valid=Opener({"users":[{"localId":"allowed"}]})
+        self.assertTrue(upcoming.authorize("Bearer "+"x"*25,"key",{"allowed"},valid))
+        self.assertFalse(upcoming.authorize("Bearer "+"x"*25,"key",{"another"},valid))
+        self.assertFalse(upcoming.authorize("Bearer invalid","key",{"allowed"},valid))
+        self.assertEqual(valid.calls,2)
+
+    def test_cache_avoids_duplicate_lookup(self):
+        result={"complete":False,"coverage":{"pages":1}}
+        with patch.object(upcoming,"lookup_ground",return_value=result) as lookup:
+            upcoming._cache.clear()
+            upcoming._last_fetch=float("-inf")
+            upcoming._inflight=False
+            status,first=upcoming.fetch_or_cache("ep1",{},lambda:type("F",(),{"get":lambda self,url:b""})())
+            status2,second=upcoming.fetch_or_cache("ep1",{},lambda:self.fail("unexpected fetch"))
+            self.assertEqual((status,status2),(200,200))
+            self.assertFalse(first["cached"])
+            self.assertTrue(second["cached"])
+            lookup.assert_called_once()
+
+if __name__=="__main__":
+    unittest.main()
