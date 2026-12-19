@@ -15,7 +15,7 @@ def entry(date, match_id, status=""):
       <td>{status}</td><td class="column-detail"><a href="https://www.fussball.de/spiel/test/-/spiel/{match_id}">Spiel</a></td></tr>"""
 
 
-def team(*rows, category="A-Junioren"):
+def team(*rows, category="Herren"):
     return (f'<html><div class="stage-profile-content"><p class="subline">{category} | Test</p></div>'
             '<div id="id-team-matchplan-table"><table><tbody>' + "".join(rows)
             + '</tbody></table></div></html>').encode()
@@ -43,11 +43,13 @@ class PrototypeTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in parse_plan(plan, NOW)], ["SAME", "OK"])
 
     def test_categories(self):
-        for name in ("A-Junioren", "A-Juniorinnen", "Herren Ü40", "Frauen"):
+        for name in ("Herren", "Frauen", " herren ", "FRAUEN"):
             self.assertTrue(supported_category(name))
-        self.assertFalse(supported_category("B-Junioren"))
-        with self.assertRaises(ValueError):
-            parse_plan(team(category="C-Juniorinnen"), NOW)
+        for name in ("A-Junioren", "A-Juniorinnen", "B-Junioren", "Herren Ü40",
+                     "Herren Ü32", "Frauen Ü35", "Alte Herren", "Senioren", "Ü50"):
+            self.assertFalse(supported_category(name))
+            with self.assertRaises(ValueError):
+                parse_plan(team(category=name), NOW)
 
     def test_address(self):
         self.assertEqual(address_key("Teststr. 12, 22529 Hamburg"), address_key("Teststraße 12 - Ort, 22529 Hamburg-Nord"))
@@ -105,10 +107,19 @@ class PrototypeTests(unittest.TestCase):
             validate_aliases({"version": 1, "aliases": [{**item, "address": "Otherstr. 12, 22529 Hamburg"}]}, grounds)
 
     def test_mixed_club_plan(self):
-        good = entry("20.12.2026 - 13:00", "GOOD").replace("| Testliga", "| A-Junioren | Testliga")
-        young = entry("20.12.2026 - 13:00", "YOUNG").replace("| Testliga", "| B-Junioren | Testliga")
-        plan = ('<div id="id-club-matchplan-table"><table><tbody>' + good + young + '</tbody></table></div>').encode()
-        self.assertEqual([x["id"] for x in parse_plan(plan, NOW)], ["GOOD"])
+        def row(mid, category):
+            return entry("20.12.2026 - 13:00", mid).replace("| Testliga", f"| {category} | Testliga")
+        rows=[row("MEN","Herren"),row("WOMEN","Frauen"),row("YOUTH","A-Junioren"),
+              row("OLD","Herren Ü40"),row("SENIOR","Senioren")]
+        # Explicit youth/senior participants in a friendly listed as Herren are excluded too.
+        rows.extend([row("MIXED","Herren").replace("Test B","Test 1.A-Jun. (J1)"),
+                     row("OLDMIX","Herren").replace("Test B","Test Ü40"),
+                     row("U23","Herren").replace("Test B","Test U23")])
+        plan=('<div id="id-club-matchplan-table"><table><tbody>' + ''.join(rows) + '</tbody></table></div>').encode()
+        excluded={}
+        self.assertEqual([x["id"] for x in parse_plan(plan, NOW, excluded)], ["MEN","WOMEN","U23"])
+        self.assertEqual(excluded["MIXED"],"excluded_age_group")
+        self.assertEqual(excluded["OLDMIX"],"excluded_age_group")
 
     def test_multiple_plans_deduplicate_and_limit_per_ground(self):
         rows = [entry(f"{d:02d}.12.2026 - 13:00", f"M{d}") for d in range(20, 28)]

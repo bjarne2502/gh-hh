@@ -41,7 +41,8 @@ zusammengeführt werden. Die Detaildateien müssen als `<Spiel-ID>.html` in
 python ground_matches.py --plan-html teamA.html --plan-html teamB.html --plan-html club.html --details-dir details --grounds /pfad/grounds-hamburg-details.json --output local-report.json
 ```
 
-Das Skript filtert A-Junioren/-innen, Herren, Frauen, Senioren und Ü-Altersklassen,
+Das Skript berücksichtigt ausschließlich reguläre Herren- und Frauenmannschaften,
+keine Jugend- oder Senioren-/Ü-Mannschaften. Es filtert
 bekannte Absagestatus und vergangene bzw. zeitlich noch nicht bestimmte Spiele.
 Es dedupliziert über die Spiel-ID. Haben zwei Snapshots widersprüchliche
 Anstoßzeiten oder Spielstatus, wird die Begegnung zur Prüfung zurückgestellt.

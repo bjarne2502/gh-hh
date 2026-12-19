@@ -22,7 +22,7 @@ def roster(*teams):
 def row(n,day,venue="",category="Herren",status=""):
     return f'''<tr class="row-headline visible-small"><td>{day} Uhr | {category} | Testliga</td></tr>
       <tr class="row-competition"><td>Testliga</td></tr>
-      <tr><td><div class="club-name">Test Ü40</div></td><td><div class="club-name">Gast</div></td>
+      <tr><td><div class="club-name">Test 1.Hr.</div></td><td><div class="club-name">Gast</div></td>
       <td>{status}</td><td class="column-detail"><a href="https://www.fussball.de/spiel/test/-/spiel/M{n}">Spiel</a></td></tr>
       {f'<tr class="row-venue"><td>{venue}</td></tr>' if venue else ''}'''
 
@@ -40,17 +40,18 @@ GROUNDS={"grounds":[{"id":"ep1","n":"Testplatz","ug":"Kunstrasen","url":True,
 
 class ClubTests(unittest.TestCase):
     def test_discovery_age_categories(self):
-        self.assertEqual(discover_teams(roster((TEAM,"Herren Ü40"),(TEAM2,"B-Junioren"))),[TEAM])
-        self.assertEqual(discover_teams(roster((TEAM,"A-Juniorinnen"),(TEAM2,"Frauen"))),[TEAM,TEAM2])
+        self.assertEqual(discover_teams(roster((TEAM,"Herren Ü40"),(TEAM2,"B-Junioren"))),[])
+        self.assertEqual(discover_teams(roster((TEAM,"A-Juniorinnen"),(TEAM2,"Frauen"))),[TEAM2])
+        self.assertEqual(discover_teams(roster((TEAM,"Herren"),(TEAM2,"Frauen"))),[TEAM,TEAM2])
         with self.assertRaises(LookupError):
             discover_teams(b'<html>Unavailable</html>')
 
     def test_inline_venue_no_detail_request_needed(self):
-        data=page(row(1,"20.12.2026 - 13:00",VENUE)+row(2,"21.12.2026 - 13:00",VENUE,"B-Junioren")+
+        data=page(row(1,"20.12.2026 - 13:00",VENUE)+row(2,"21.12.2026 - 13:00",VENUE,"A-Junioren")+row(4,"22.12.2026 - 13:00",VENUE,"Herren Ü40")+
                   row(3,"22.12.2026 - 13:00",VENUE,status="Absetzung"))
         matches,excluded,final=parse_page(data,NOW,[TEAM],START,END,0)
         self.assertEqual(len(matches),1)
-        self.assertEqual(matches[0]["home"],"Test Ü40")
+        self.assertEqual(matches[0]["home"],"Test 1.Hr.")
         self.assertEqual(matches[0]["venue"]["name"],"Testplatz")
         self.assertTrue(final)
         self.assertIn("M3",excluded)

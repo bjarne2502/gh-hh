@@ -5,7 +5,7 @@ import {parseReport, upcomingMatches, safeMatchUrl, renderGroundMatches, resetGr
 const NOW = Date.parse('2026-12-19T13:00:00+01:00');
 const fixture = (n, date, id='g1') => ({
   id: 'm'+n, kickoff: date, home: 'Test A', away: 'Test B',
-  category: 'A-Junioren', competition: 'Testliga',
+  category: 'Herren', competition: 'Testliga',
   url: 'https://www.fussball.de/spiel/test/-/spiel/m'+n,
   assignment: {status:'matched', ground_id:id}
 });
@@ -143,4 +143,16 @@ test('disabled live mode verifies login without requesting match data',async()=>
     configureLiveLookup('',null);
     globalThis.fetch=oldFetch;
   }
+});
+
+
+test('upcoming list excludes youth and senior categories including old imported data',()=>{
+  const report=parseReport(reportWith([
+    {...fixture(1,time(1)),category:'A-Junioren'},
+    {...fixture(2,time(2)),category:'Herren Ü40'},
+    {...fixture(3,time(3)),category:'Senioren'},
+    {...fixture(4,time(4)),category:'Frauen'},
+    fixture(5,time(5))
+  ]));
+  assert.deepEqual(upcomingMatches(report,'g1',NOW).map(m=>m.id),['m4','m5']);
 });
