@@ -41,8 +41,8 @@ zusammengeführt werden. Die Detaildateien müssen als `<Spiel-ID>.html` in
 python ground_matches.py --plan-html teamA.html --plan-html teamB.html --plan-html club.html --details-dir details --grounds /pfad/grounds-hamburg-details.json --output local-report.json
 ```
 
-Das Skript berücksichtigt ausschließlich reguläre Herren- und Frauenmannschaften,
-keine Jugend- oder Senioren-/Ü-Mannschaften. Es filtert
+Das Skript berücksichtigt reguläre Herren- und Frauenmannschaften sowie A-Junioren/A-Juniorinnen (U19),
+keine jüngeren Jugend- oder Senioren-/Ü-Mannschaften. Es filtert
 bekannte Absagestatus und vergangene bzw. zeitlich noch nicht bestimmte Spiele.
 Es dedupliziert über die Spiel-ID. Haben zwei Snapshots widersprüchliche
 Anstoßzeiten oder Spielstatus, wird die Begegnung zur Prüfung zurückgestellt.
@@ -119,6 +119,20 @@ Voraussetzung für die Inbetriebnahme: geeignete Erlaubnis zur automatisierten
 Nutzung und Anzeige der Quelldaten entsprechend den DFB-Nutzungsbedingungen.
 Kein automatischer Crawler, kein Zeitplan, keine öffentlichen Datenexports.
 
+### Pokalsuche und U19
+
+Die Vereinspläne berücksichtigen reguläre Herren, Frauen und A-Jugend (U19)
+inklusive Pokalspiele. Zusätzlich prüft die Suche bei aktivierter privater
+Konfiguration den öffentlichen Matchkalender mit genau der fünfstelligen PLZ
+des ausgewählten Grounds, Wettkampftyp Pokale und den vier relevanten
+Mannschaftsarten. Damit werden z. B. DFB-Pokal, LOTTO Hamburg-Pokal, Holsten-Pokal
+und weitere Pokalwettbewerbe einschließlich neutraler Plätze berücksichtigt.
+Pro Klick höchstens fünf Zeitfenster zu maximal 14 Tagen und sechs zusätzliche
+Spieldetailseiten, gemeinsam mit der Vereinssuche maximal 45 Sekunden.
+Es werden keine Umkreis-Erweiterungen verfolgt. Nur bestätigte Spielstätten
+werden angezeigt, auch wenn keine Vereine für den Ground bekannt sind.
+Der Pokalkalender kann unvollständig sein; keine regelmäßige Abfrage.
+
 ### Private Konfiguration
 
 Die Ground- und Vereinsliste nur lokal bzw. als private Vercel-Variable
@@ -127,7 +141,7 @@ ein JSON-Objekt mit Ground-ID als Schlüssel und einer Liste bestätigter
 öffentlicher Vereinsseiten als Wert. Konfiguration generieren:
 
 ```bash
-python build_live_config.py --grounds /pfad/grounds-hamburg-details.json --club-map /pfad/club-map-private.json --all --output gh-hh-live-config.json
+python build_live_config.py --grounds /pfad/grounds-hamburg-details.json --club-map /pfad/club-map-private.json --all --cup-calendar --output gh-hh-live-config.json
 ```
 
 Mit --all sind alle aktiven Grounds freigegeben. Ohne zugehörige Vereinsnamen
@@ -181,8 +195,8 @@ mehrere Stadion-/Platzvarianten und die Vollständigkeit außerhalb des
 begrenzten Suchbereichs. Tests nutzen lokale Fixtures und eine DOM-Testattrappe;
 sie ersetzen keinen produktiven Browser- oder Deployment-Test.
 
-## Ideen für spätere Erweiterungen (noch nicht aktiviert)
+## Aktivierte Erweiterungen
 
-- Gängige Pokalwettbewerbe gezielt in der Spielplansuche prüfen: DFB-Pokal, LOTTO Hamburg-Pokal (Herren und Frauen), Holsten-Pokal und HFV-Pokal; insbesondere neutrale Finalspielstätten wie die HFV-Sportschule. Prüfen, welche Pokalspiele die bestehende Vereinssuche schon erfasst.
-- Optional U19/A-Junioren zusätzlich zu Herren und Frauen berücksichtigen, besonders DFB-Nachwuchsliga und DFB-Junioren-Vereinspokal, etwa FC St. Pauli U19 im Hammer Park Stadion. Andere Jugend- und Seniorenklassen zunächst weiterhin ausschließen.
-- Weiterhin nur private, authentifizierte Abfrage auf ausdrücklichen Klick, keine zeitgesteuerten Abfragen oder Hintergrundsuche.
+- U19/A-Junioren und A-Juniorinnen, einschließlich Nachwuchsliga und Pokal.
+- Pokalkalender nach exakter Ground-PLZ, mit Prüfung der tatsächlichen Spielstätte.
+- Weiterhin nur private, authentifizierte Abfrage per Klick; keine zeitgesteuerten Abfragen oder Hintergrundsuche.

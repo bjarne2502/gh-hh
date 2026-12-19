@@ -146,13 +146,15 @@ test('disabled live mode verifies login without requesting match data',async()=>
 });
 
 
-test('upcoming list excludes youth and senior categories including old imported data',()=>{
+test('upcoming list allows U19 but excludes lower youth and senior categories',()=>{
   const report=parseReport(reportWith([
     {...fixture(1,time(1)),category:'A-Junioren'},
     {...fixture(2,time(2)),category:'Herren Ü40'},
     {...fixture(3,time(3)),category:'Senioren'},
     {...fixture(4,time(4)),category:'Frauen'},
-    fixture(5,time(5))
+    fixture(5,time(5)),
+    {...fixture(6,time(6)),category:'B-Junioren'},
+    {...fixture(7,time(7)),category:'A-Juniorinnen'}
   ]));
-  assert.deepEqual(upcomingMatches(report,'g1',NOW).map(m=>m.id),['m4','m5']);
+  assert.deepEqual(upcomingMatches(report,'g1',NOW).map(m=>m.id),['m1','m4','m5','m7']);
 });

@@ -43,9 +43,9 @@ class PrototypeTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in parse_plan(plan, NOW)], ["SAME", "OK"])
 
     def test_categories(self):
-        for name in ("Herren", "Frauen", " herren ", "FRAUEN"):
+        for name in ("Herren", "Frauen", " herren ", "FRAUEN", "A-Junioren", "A-Juniorinnen", "U19"):
             self.assertTrue(supported_category(name))
-        for name in ("A-Junioren", "A-Juniorinnen", "B-Junioren", "Herren Ü40",
+        for name in ("B-Junioren", "Herren Ü40",
                      "Herren Ü32", "Frauen Ü35", "Alte Herren", "Senioren", "Ü50"):
             self.assertFalse(supported_category(name))
             with self.assertRaises(ValueError):
@@ -111,14 +111,15 @@ class PrototypeTests(unittest.TestCase):
             return entry("20.12.2026 - 13:00", mid).replace("| Testliga", f"| {category} | Testliga")
         rows=[row("MEN","Herren"),row("WOMEN","Frauen"),row("YOUTH","A-Junioren"),
               row("OLD","Herren Ü40"),row("SENIOR","Senioren")]
-        # Explicit youth/senior participants in a friendly listed as Herren are excluded too.
+        # Explicit lower youth/senior participants in a friendly listed as Herren are excluded too.
         rows.extend([row("MIXED","Herren").replace("Test B","Test 1.A-Jun. (J1)"),
+                     row("LOWERMIX","Herren").replace("Test B","Test U17"),
                      row("OLDMIX","Herren").replace("Test B","Test Ü40"),
                      row("U23","Herren").replace("Test B","Test U23")])
         plan=('<div id="id-club-matchplan-table"><table><tbody>' + ''.join(rows) + '</tbody></table></div>').encode()
         excluded={}
-        self.assertEqual([x["id"] for x in parse_plan(plan, NOW, excluded)], ["MEN","WOMEN","U23"])
-        self.assertEqual(excluded["MIXED"],"excluded_age_group")
+        self.assertEqual([x["id"] for x in parse_plan(plan, NOW, excluded)], ["MEN","WOMEN","YOUTH","MIXED","U23"])
+        self.assertEqual(excluded["LOWERMIX"],"excluded_age_group")
         self.assertEqual(excluded["OLDMIX"],"excluded_age_group")
 
     def test_multiple_plans_deduplicate_and_limit_per_ground(self):

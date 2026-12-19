@@ -5,7 +5,7 @@ from datetime import datetime
 from unittest.mock import patch, Mock
 
 from club_live import (BERLIN, LookupError, StopLookup, discover_teams, lookup_ground,
-                       page_url, parse_page, validate_config, resolve_club, search_url, club_label, configured_ground, ClubFetcher)
+                       page_url, parse_page, validate_config, resolve_club, search_url, club_label, configured_ground, ClubFetcher, cup_calendar_url, parse_cup_calendar)
 from build_live_config import make_config
 from api import upcoming
 
@@ -41,7 +41,7 @@ GROUNDS={"grounds":[{"id":"ep1","n":"Testplatz","ug":"Kunstrasen","url":True,
 class ClubTests(unittest.TestCase):
     def test_discovery_age_categories(self):
         self.assertEqual(discover_teams(roster((TEAM,"Herren Ü40"),(TEAM2,"B-Junioren"))),[])
-        self.assertEqual(discover_teams(roster((TEAM,"A-Juniorinnen"),(TEAM2,"Frauen"))),[TEAM2])
+        self.assertEqual(discover_teams(roster((TEAM,"A-Juniorinnen"),(TEAM2,"Frauen"))),[TEAM,TEAM2])
         self.assertEqual(discover_teams(roster((TEAM,"Herren"),(TEAM2,"Frauen"))),[TEAM,TEAM2])
         with self.assertRaises(LookupError):
             discover_teams(b'<html>Unavailable</html>')
@@ -50,7 +50,7 @@ class ClubTests(unittest.TestCase):
         data=page(row(1,"20.12.2026 - 13:00",VENUE)+row(2,"21.12.2026 - 13:00",VENUE,"A-Junioren")+row(4,"22.12.2026 - 13:00",VENUE,"Herren Ü40")+
                   row(3,"22.12.2026 - 13:00",VENUE,status="Absetzung"))
         matches,excluded,final=parse_page(data,NOW,[TEAM],START,END,0)
-        self.assertEqual(len(matches),1)
+        self.assertEqual(len(matches),2)
         self.assertEqual(matches[0]["home"],"Test 1.Hr.")
         self.assertEqual(matches[0]["venue"]["name"],"Testplatz")
         self.assertTrue(final)
@@ -122,7 +122,7 @@ class OnDemandTests(unittest.TestCase):
                 return self.result((CLUB,"Test SV","22529 Hamburg"))
             if url==CLUB:
                 return roster((TEAM,"Herren"),(TEAM2,"A-Junioren"))
-            return page(row(1,"20.12.2026 - 13:00",VENUE))
+            return page(row(1,"20.12.2026 - 13:00",VENUE),teams=TEAM+","+TEAM2)
         res=lookup_ground("ep1",cfg,read,NOW)
         self.assertEqual(len(requested),3)
         self.assertEqual(res["coverage"]["club_searches"],1)
@@ -157,6 +157,70 @@ class OnDemandTests(unittest.TestCase):
             ClubFetcher().get("https://evil.example/suche/-/text/Test")
         with self.assertRaises(ValueError):
             ClubFetcher().get("https://www.fussball.de/suche/-/text/Test/other")
+
+def calendar(postal, start, end, rows=""):
+    opts = "".join(f'<option value="{i}" selected="selected">{i}</option>' for i in [1,3,4,5])
+    return (f'<div id="matchcalendar"><input name="plz" value="{postal}">'
+            f'<input name="datum-von" data-ng-init="dt=&apos;{start}&apos;">'
+            f'<input name="datum-bis" data-ng-init="dt=&apos;{end}&apos;">'
+            '<select name="wettkampftyp"><option value="8" selected="selected">Pokale</option></select>'
+            f'<select name="mannschaftsart">{opts}</select></div>'
+            f'<div id="matchcaltable-{postal if rows else ""}"><table><tbody>{rows}</tbody></table></div>').encode()
+
+
+CUP_ID = "ABCDEFGHIJKLMNOPQRST1234"
+CUP_URL = f"https://www.fussball.de/spiel/test/-/spiel/{CUP_ID}"
+
+
+def cup_row(category="A-Junioren", match_url=CUP_URL):
+    return (f'<tr><td class="column-date"><span>So, 20.12.26 | </span>13:00</td>'
+            f'<td class="column-team">{category}</td><td class="column-league">DFB-Pokal</td>'
+            '<td class="column-club"><div class="club-name">Fremder Verein U19</div></td>'
+            '<td class="column-club"><div class="club-name">Gast U19</div></td>'
+            f'<td class="column-detail"><a href="{match_url}">Zum Spiel</a></td></tr>')
+
+
+class CupTests(unittest.TestCase):
+    def test_calendar_filters_exact_postcode_and_age(self):
+        start,end = START,"2027-01-01"
+        data = calendar("22529",start,end,cup_row()+cup_row("B-Junioren")+cup_row("Herren Ü40"))
+        fixtures,excluded = parse_cup_calendar(data,"22529",start,end,NOW)
+        self.assertEqual([x["id"] for x in fixtures],[CUP_ID])
+        self.assertEqual(fixtures[0]["category"],"A-Junioren")
+        self.assertFalse(excluded)
+        with self.assertRaises(LookupError):
+            parse_cup_calendar(data,"22528",start,end,NOW)
+        with self.assertRaises(ValueError):
+            cup_calendar_url("225",start,end)
+        with self.assertRaises(ValueError):
+            cup_calendar_url("22529",start,END)
+        self.assertEqual(parse_cup_calendar(calendar("22529",start,end),"22529",start,end,NOW),([],{}))
+
+    def test_neutral_cup_matches_only_confirmed_ground(self):
+        cfg=make_config(GROUNDS,{},include_candidates=True,enable_cups=True)
+        calls=[]
+        def read(url):
+            calls.append(url)
+            if url==CUP_URL:
+                return f'<div class="stage-header"><a class="competition">DFB-Pokal Junioren</a><a class="location">{VENUE}</a></div>'.encode()
+            parts=url.split("/")
+            start,end=parts[parts.index("datum-von")+1],parts[parts.index("datum-bis")+1]
+            return calendar("22529",start,end,cup_row() if start==START else "")
+        result=lookup_ground("ep1",cfg,read,NOW)
+        self.assertEqual([x["id"] for x in result["grounds"]["ep1"]],[CUP_ID])
+        self.assertEqual(result["grounds"]["ep1"][0]["competition"],"DFB-Pokal Junioren")
+        self.assertEqual(result["coverage"]["cup_details"],1)
+        self.assertEqual(result["coverage"]["cup_pages"],5)
+        self.assertEqual(len(calls),6)
+
+    def test_blocked_source_no_cup_requests(self):
+        cfg=make_config(GROUNDS,{"ep1":[CLUB]},enable_cups=True)
+        calls=[]
+        def fail(url):
+            calls.append(url)
+            raise StopLookup("Quellzugriff nicht möglich")
+        lookup_ground("ep1",cfg,fail,NOW)
+        self.assertEqual(calls,[CLUB])
 
 class AuthTests(unittest.TestCase):
     def test_disabled_default(self):
