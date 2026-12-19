@@ -17,8 +17,8 @@
 <title>Groundhopping Hamburg</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{color-scheme:light;--bg:#fff;--ink:#10171c;--mut:#5b6870;--line:#e3e8eb;--open:#eef2f5;--card:#fafbfc;--ok:#0a5c36;--okl:#dcefe4;--onink:#fff;--red:#d6001c;--act:#e8a400;--stl:#a3aeb6;--bzl:#10171c;--mapbg:#fafbfc;--water:#b9d6ec;--road:#fff;--bab:#f7e4ab;--babc:#d6bd78;--air:#e2e7eb;--bzm:#7d8a93;--stm:#3d4a54}
-:root[data-theme=dark]{color-scheme:dark;--bg:#12171b;--ink:#e6ebee;--mut:#98a4ac;--line:#2b343b;--open:#222b31;--card:#181f24;--ok:#2fa36b;--okl:#16372a;--onink:#12171b;--stl:#5a6770;--bzl:#c3ccd2;--mapbg:#161d22;--water:#1d3a52;--road:#36414a;--bab:#6e6136;--babc:#4f4626;--air:#2a3339;--bzm:#7f8b93;--stm:#a9b4bb}
+:root{color-scheme:light;--bg:#fff;--ink:#10171c;--mut:#5b6870;--line:#e3e8eb;--open:#eef2f5;--card:#fafbfc;--ok:#0a5c36;--okl:#dcefe4;--onink:#fff;--red:#d6001c;--act:#e8a400;--stl:#a3aeb6;--bzl:#10171c;--mapbg:#fafbfc;--water:#b9d6ec;--road:#fff;--bab:#f7e4ab;--babc:#d6bd78;--air:#e2e7eb;--bzm:#7d8a93;--stm:#3d4a54;--bzt:#9aa4ab}
+:root[data-theme=dark]{color-scheme:dark;--bg:#12171b;--ink:#e6ebee;--mut:#98a4ac;--line:#2b343b;--open:#222b31;--card:#181f24;--ok:#2fa36b;--okl:#16372a;--onink:#12171b;--stl:#5a6770;--bzl:#c3ccd2;--mapbg:#161d22;--water:#1d3a52;--road:#36414a;--bab:#6e6136;--babc:#4f4626;--air:#2a3339;--bzm:#7f8b93;--stm:#a9b4bb;--bzt:#6f7b83}
 *{box-sizing:border-box;min-width:0}
 html{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
@@ -52,6 +52,10 @@ h1 span{color:var(--ok)}
 .bsw button{min-height:40px;padding:0 12px;border:0;background:var(--bg);font-size:14px;font-weight:600}
 .bsw button.on{background:var(--ink);color:var(--onink)}
 #map.abk{background:var(--mapbg)}
+.lab{pointer-events:none}
+.lab span{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;font:600 12px/1 Inter,sans-serif;color:var(--ink);text-shadow:0 0 3px var(--open),0 0 3px var(--open),1.5px 0 0 var(--open),-1.5px 0 0 var(--open),0 1.5px 0 var(--open),0 -1.5px 0 var(--open)}
+.lab.done span{color:#fff;text-shadow:0 0 3px var(--ok),0 0 3px var(--ok),1.5px 0 0 var(--ok),-1.5px 0 0 var(--ok),0 1.5px 0 var(--ok),0 -1.5px 0 var(--ok)}
+.lab.bz span{font-family:"Barlow Condensed",Inter,sans-serif;font-weight:700;color:var(--bzt)}
 .loc{position:absolute;right:12px;bottom:26px;z-index:1000;min-height:44px;padding:0 18px 0 14px;border-radius:22px;border:0;background:var(--ink);color:var(--onink);font-weight:600;font-size:15px;box-shadow:0 2px 8px #0003;display:flex;align-items:center;gap:8px}
 .loc::before{content:"";width:10px;height:10px;border-radius:50%;background:#4a9cff;box-shadow:0 0 0 3px #4a9cff55}
 .leg{position:absolute;left:12px;bottom:26px;z-index:1000;display:flex;gap:12px;font-size:12.5px;color:var(--mut);background:color-mix(in srgb,var(--bg) 88%,transparent);padding:4px 10px;border-radius:8px}
@@ -233,13 +237,13 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>theme
 /* ---------------- Karte ---------------- */
 const map=L.map('map',{preferCanvas:true,zoomControl:false}).setView([53.56,10.0],11);
 L.control.zoom({position:'topright'}).addTo(map);
-const PANES={land:410,water:415,road:418,line:425,mark:450};
+const PANES={lab:430,land:410,water:415,road:418,line:425,mark:450};
 const rend={};
 for(const k in PANES){map.createPane('p_'+k).style.zIndex=PANES[k];rend[k]=L.canvas({pane:'p_'+k,padding:.3})}
 const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
 const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'});
 let base=localStorage.getItem('ghBase')||'osm';
-let stFill=null,stLine=null,bzLayer=null,abk=null,stJson=null;const stByName={};
+let labData=null,labG=L.layerGroup(),stFill=null,stLine=null,bzLayer=null,abk=null,stJson=null;const stByName={};
 const NI={interactive:false};
 Promise.all([fetch('stadtteile.geojson').then(r=>r.json()),fetch('bezirke.geojson').then(r=>r.json())]).then(([st,bz])=>{
   stJson=st;
@@ -252,6 +256,7 @@ Promise.all([fetch('stadtteile.geojson').then(r=>r.json()),fetch('bezirke.geojso
 function loadAbk(){
   if(abk)return Promise.resolve();
   return fetch('karte-abhak.json').then(r=>r.json()).then(j=>{
+    labData={st:j.st,bz:j.bzlab};
     const ll=a=>{const o=[];for(let i=0;i<a.length;i+=2)o.push([a[i],a[i+1]]);return o};
     const P=(k,pane,opt)=>L.polygon(j[k].map(ll),{pane:'p_'+pane,renderer:rend[pane],fillRule:'nonzero',...opt,...NI});
     const Ln=(k,pane,opt)=>L.polyline(j[k].map(ll),{pane:'p_'+pane,renderer:rend[pane],...opt,...NI});
@@ -271,6 +276,23 @@ function applyBase(){
   else{tiles.addTo(map);tiles.bringToBack();if(abk)for(const k in abk)abk[k].remove();}
   applyBase2();
 }
+function updateLabels(){
+  labG.clearLayers();
+  if(base!=='abk'||!labData||!stJson)return;
+  const z=map.getZoom(),cw=map.getSize().x;
+  const fz=bzLayer?map.getBoundsZoom(bzLayer.getBounds(),false,L.point(6,6)):10;
+  const far=z<fz+1.14;
+  const sel=active&&S.find(x=>x.id===active)?.st;
+  const done=new Set(S.filter(x=>visits[x.id]).map(x=>x.st));
+  const mk=(lat,lon,html,cls,size)=>L.marker([lat,lon],{icon:L.divIcon({className:'lab '+cls,html:`<span${size?` style="font-size:${size}px"`:''}>${esc(html)}</span>`,iconSize:[0,0]}),pane:'p_lab',interactive:false,keyboard:false}).addTo(labG);
+  if(far){const sz=Math.min(22,Math.max(13,cw/24));for(const b of labData.bz)mk(b.lat,b.lon,b.n,'bz',sz)}
+  else for(const t of labData.st){
+    const mpp=156543.03*Math.cos(t.lat*Math.PI/180)/Math.pow(2,z);
+    if(t.n===sel||t.a/(mpp*mpp)>2600)mk(t.lat,t.lon,t.n,done.has(t.n)?'done':'')
+  }
+}
+labG.addTo(map);
+map.on('zoomend moveend',()=>{if(base==='abk')updateLabels()});
 function zoomRoads(){if(!abk||base!=='abk')return;const z=map.getZoom();
   z>=13?abk.hvs2.addTo(map):abk.hvs2.remove();z>=11?(abk.hvs.addTo(map)):abk.hvs.remove()}
 function applyBase2(){
@@ -283,6 +305,7 @@ function applyBase2(){
     abk.babc.setStyle({color:cv('--babc'),weight:4.2});abk.bab.setStyle({color:cv('--bab'),weight:2.6});
     abk.hvs.setStyle({color:cv('--road'),weight:2.8});abk.hvs2.setStyle({color:cv('--road'),weight:1.8});zoomRoads()}
   try{paintStadtteile()}catch(e){}
+  try{updateLabels()}catch(e){}
 }
 map.on('zoomend',zoomRoads);
 document.querySelectorAll('#bsw button').forEach(b=>b.onclick=()=>{base=b.dataset.b;applyBase()});
@@ -296,6 +319,7 @@ let S=[], visits={}, active=null, saveVisit=null, removeVisit=null, dataMeta={},
 const markers={};
 function styleBase(){if(typeof applyBase2==='function')applyBase2()}
 function paintStadtteile(){
+  if(base==='abk'){try{updateLabels()}catch(e){}}
   const has=new Set(S.map(s=>s.st)), done=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)), sel=active&&S.find(s=>s.id===active)?.st;
   const A=base==='abk';
   for(const n in stByName){
