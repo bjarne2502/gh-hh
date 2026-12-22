@@ -312,6 +312,10 @@ def validate_aliases(data: dict, grounds: list[dict]) -> dict:
                         not ground["n"].lower().endswith(" - " + direction[1].lower())):
                     raise ValueError("Widersprüchliche Platzlage")
                 dst_num = src_num
+            # A facility may number a pitch that the ground list names on its own
+            # (no number there). Only with an explicit individual confirmation.
+            if alias.get("confirmed_pitch_number") is True and dst_num is None:
+                src_num = None
             if ((src_num is not None and dst_num is not None and src_num!=dst_num) or
                 (src_num is not None and dst_num is None and src_num!=1) or
                 (src_num is None and dst_num is not None)):
