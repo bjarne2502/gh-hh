@@ -22,7 +22,8 @@ from ground_matches import (
 )
 
 MAX_CLUB_PAGES = 4
-PAGE_SIZE = 10
+PAGE_SIZE = 50
+MAX_RESULTS = 10
 HORIZON_DAYS = 63
 DEADLINE_SECONDS = 45
 MAX_TEAMS = 40
@@ -540,13 +541,13 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
                     if limit:
                         break
                     cup_date_to = last_iso
-                    # Once five verified fixtures fall within the scanned interval,
-                    # later cup dates cannot change the top five.
+                    # Once enough verified fixtures fall within the scanned interval,
+                    # later cup dates cannot change the shown results.
                     confirmed = sum(1 for mid,f in unique.items() if mid not in excluded and mid not in conflicts
                         and f["kickoff"][:10]<=last_iso and f["venue"]["status"]=="venue_found"
                         and f["venue"].get("surface","").lower() not in {"halle","hallenboden"}
                         and match_ground(f["venue"],grounds,aliases).get("ground_id")==gid)
-                    if confirmed>=5:
+                    if confirmed>=MAX_RESULTS:
                         break
                 except StopLookup as err:
                     warn(str(err),cup_stage,error=err)
@@ -584,7 +585,7 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
         warn("Widersprüchliche Spielansetzungen zur Prüfung zurückgestellt","match_conflict")
     return {
         "schema_version":1,"checked_at":now.isoformat(),"complete":False,"mode":"live",
-        "scope":"club-and-cup" if cups_enabled else "club","grounds":{gid:selected[:5]},"warnings":list(dict.fromkeys(warnings)),
+        "scope":"club-and-cup" if cups_enabled else "club","grounds":{gid:selected[:MAX_RESULTS]},"warnings":list(dict.fromkeys(warnings)),
         "diagnostics":diagnostics,
         "coverage":{"clubs_configured":len(urls),"clubs_searched":clubs_searched,"club_searches":searches,
                     "pages":pages,"cup_pages":cup_pages,"cup_details":cup_details,"cup_date_to":cup_date_to,"fixtures":len(unique),"missing_venues":missing_venues,

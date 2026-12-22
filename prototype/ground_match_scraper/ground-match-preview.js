@@ -67,7 +67,7 @@ export function upcomingMatches(report, groundID, now = Date.now()) {
     if (!['herren','frauen','a-junioren','a-juniorinnen','u19'].includes(item.category.trim().toLowerCase())) continue;
     if (item.time > now && !deduped.has(item.id)) deduped.set(item.id, item);
   }
-  return [...deduped.values()].sort((a, b) => a.time - b.time).slice(0, 5);
+  return [...deduped.values()].sort((a, b) => a.time - b.time).slice(0, 10);
 }
 
 let report = null;
