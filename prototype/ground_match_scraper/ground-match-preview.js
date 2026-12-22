@@ -251,7 +251,7 @@ function render() {
     message.textContent = (foundLive ? 'Spielplansuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
       + ', ' + TIME_FORMAT.format(showing.timestamp) + ' Uhr · Nicht vollständig';
   } else if (liveSettings) {
-    message.textContent = 'Herren, Frauen und U19 · Liga- und Pokalspiele auf Knopfdruck.';
+    message.textContent = 'Herren, Frauen und U19 (ab Landesliga) · Liga- und Pokalspiele auf Knopfdruck.';
   } else {
     message.textContent = 'Noch keine Spieldaten geladen. Importiere einen lokalen Spielplanbericht.';
   }

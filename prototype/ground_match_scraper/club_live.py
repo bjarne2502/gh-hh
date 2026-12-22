@@ -17,6 +17,7 @@ from lxml import html
 from ground_matches import (
     BERLIN, HOSTS, active_grounds, address_key, by_class, check_url, match_ground,
     match_id, parse_plan, parse_detail, supported_category, excluded_team_name, CANCELLED,
+    MOVED, relevant_competition,
     text, validate_aliases, clean, norm, name_key,
 )
 
@@ -310,6 +311,11 @@ def parse_cup_calendar(source, postal, start, end, now):
         clubs = row.xpath(f'.//div[{by_class("club-name")}]')
         if len(cats)!=1 or len(dates)!=1 or len(clubs)!=2 or not supported_category(text(cats[0])):
             continue
+        if MOVED.search(text(row)):
+            continue
+        competition = text(comps[0]) if comps else "Pokal"
+        if not relevant_competition(text(cats[0]), competition):
+            continue
         if CANCELLED.search(text(row)):
             excluded[mid] = "cancelled_or_changed"
             continue
@@ -327,7 +333,7 @@ def parse_cup_calendar(source, postal, start, end, now):
         if not home or not away or excluded_team_name(home) or excluded_team_name(away):
             continue
         found[mid] = {"id":mid,"kickoff":kickoff.isoformat(),"home":home,"away":away,
-                      "category":text(cats[0]),"competition":text(comps[0]) if comps else "Pokal","url":url}
+                      "category":text(cats[0]),"competition":competition,"url":url}
     return sorted(found.values(),key=lambda x:x["kickoff"]), excluded
 
 

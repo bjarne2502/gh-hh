@@ -112,6 +112,20 @@ def supported_category(value: str) -> bool:
     return clean(value).casefold() in {"herren", "frauen", "a-junioren", "a-juniorinnen", "u19"}
 
 
+# The old entry of a rescheduled fixture keeps the match ID and shows the new
+# date and time instead of a result. The new date has its own entry.
+MOVED = re.compile(r"\b\d{2}\.\d{2}\.\d{4}\s+\d{1,2}:\d{2}\b")
+U19_COMPETITION = re.compile(
+    r"bundesliga|nachwuchsliga|regionalliga|oberliga|landesliga|dfb-pokal", re.I)
+
+
+def relevant_competition(category: str, competition: str) -> bool:
+    """Adults: every competition. U19: only from Landesliga upwards."""
+    if clean(category).casefold() in {"herren", "frauen"}:
+        return True
+    return bool(U19_COMPETITION.search(competition or ""))
+
+
 EXCLUDED_TEAM_NAME = re.compile(
     r"(?<!\w)(?:[b-g]\s*[-.]\s*(?:jun(?:ior(?:en|innen)?|\.)?|jgd\.?|jugend)"
     r"|u\s*-?\s*(?:1[0-7]|[5-9])|ü\s*-?\s*\d{2}"
@@ -181,6 +195,9 @@ def parse_plan(source: bytes, now: datetime, exclusions: dict | None = None) -> 
                 mid = match_id(links[0])
             except ValueError:
                 continue
+            if MOVED.search(text(row)):
+                # Superseded date: ignore only this entry, not the match ID.
+                continue
             kickoff = current["kickoff"]
             if CANCELLED.search(current["label"] + " " + text(row)):
                 exclusions[mid] = "cancelled_or_changed"
@@ -194,6 +211,9 @@ def parse_plan(source: bytes, now: datetime, exclusions: dict | None = None) -> 
             home,away = text(clubs[0]), text(clubs[1])
             if excluded_team_name(home) or excluded_team_name(away):
                 exclusions[mid] = "excluded_age_group"
+                continue
+            if not relevant_competition(current["category"], current["competition"]):
+                exclusions[mid] = "excluded_competition"
                 continue
             found[mid] = {"id": mid, "kickoff": kickoff.isoformat(), "home": home,
                           "away": away, "category": current["category"],
