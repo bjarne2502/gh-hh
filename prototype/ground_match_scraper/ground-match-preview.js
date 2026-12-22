@@ -1,5 +1,5 @@
 // Ground match preview and optional explicitly configured private live lookup.
-// No play schedules are stored in localStorage or sent to Firebase.
+// Confirmed lookups are saved in the user's own Firestore document (field m).
 import {logSearch,logText,sanitizeDiagnostics,hasSearchLog,downloadSearchLog} from "./ground-match-log.js";
 export {configureSearchLog} from "./ground-match-log.js";
 const DATE_FORMAT = new Intl.DateTimeFormat('de-DE', {
@@ -67,7 +67,39 @@ export function upcomingMatches(report, groundID, now = Date.now()) {
     if (!['herren','frauen','a-junioren','a-juniorinnen','u19'].includes(item.category.trim().toLowerCase())) continue;
     if (item.time > now && !deduped.has(item.id)) deduped.set(item.id, item);
   }
-  return [...deduped.values()].sort((a, b) => a.time - b.time).slice(0, 10);
+  return [...deduped.values()].sort((a, b) => a.time - b.time);
+}
+const SHOWN = 10;
+
+/* ---- Saved lookups: {groundID: {t, g:[{i,k,h,a,c,w,u}]}} ---- */
+const stored = new Map();
+let storeWriter = null;
+
+export function configureMatchStore(writer) { storeWriter = typeof writer === 'function' ? writer : null; }
+
+export function setStoredMatches(raw) {
+  stored.clear();
+  for (const [id, entry] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+    if (!/^[\w-]{1,100}$/.test(id) || !Number.isFinite(entry?.t) || !Array.isArray(entry.g)) continue;
+    stored.set(id, {timestamp: entry.t, matches: entry.g.map(x => readMatch({id: x.i, kickoff: x.k, home: x.h, away: x.a,
+      category: x.c, competition: x.w, url: `https://www.fussball.de/spiel/${x.u}/-/spiel/${x.i}`})).filter(Boolean)});
+  }
+  if (current) render();
+}
+export const savedMatches = () => stored;
+
+function saveLookup(id, next, matches) {
+  const old = stored.get(id);
+  // An incomplete lookup must not replace a fuller saved list.
+  if (old && next.logWarnings.length && matches.length < old.matches.filter(m => m.time > Date.now()).length) return;
+  stored.set(id, {timestamp: next.timestamp, matches});
+  storeWriter?.(id, {t: next.timestamp, g: matches.map(m => ({i: m.id, k: m.kickoff, h: m.home, a: m.away,
+    c: m.category, w: m.competition, u: new URL(m.url).pathname.split('/')[2]}))});
+}
+
+function storedReport(id) {
+  const s = stored.get(id);
+  return s ? {timestamp: s.timestamp, grounds: new Map([[id, s.matches]]), warnings: [], coverage: null, saved: true} : null;
 }
 
 let report = null;
@@ -192,7 +224,8 @@ async function requestLive() {
     if (next.coverage?.pages > 0) liveCache.set(id, {report:next, received:Date.now()});
     else liveError = next.warnings[0] || 'Keine Spielplanseite abrufbar.';
     if (liveCache.size > 32) liveCache.delete(liveCache.keys().next().value);
-    const games=upcomingMatches(next,id).length;
+    const found=upcomingMatches(next,id),games=found.length;
+    if (next.coverage?.pages > 0) saveLookup(id,next,found);
     const warnings=next.logWarnings.slice();
     if(next.coverage?.ambiguous)warnings.push('Spielstätten konnten nicht eindeutig zugeordnet werden.');
     if(next.coverage?.missing_venues)warnings.push('Bei Spielen fehlt die Spielstättenangabe.');
@@ -237,18 +270,18 @@ function render() {
     expanded = !expanded;
     render();
     container.querySelector('.gh-next-toggle')?.focus();
-    if (expanded && liveSettings && !cachedLive(ground.id)) requestLive();
+    if (expanded && liveSettings && !cachedLive(ground.id) && !storedReport(ground.id)) requestLive();
   });
   container.append(toggle);
   if (!expanded) return;
   const panel = element('section', 'gh-next-panel');
   panel.id = 'gh-next-panel';
   panel.setAttribute('aria-label', 'Nächste Spiele');
-  const foundLive = cachedLive(ground.id);
+  const foundLive = cachedLive(ground.id) || storedReport(ground.id);
   const showing = foundLive || report;
   const message = element('p', 'gh-next-caption');
   if (showing) {
-    message.textContent = (foundLive ? 'Spielplansuche' : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
+    message.textContent = (foundLive ? (foundLive.saved ? 'Gespeicherte Suche' : 'Spielplansuche') : 'Importierte Stichprobe') + ' · Stand ' + DATE_FORMAT.format(showing.timestamp)
       + ', ' + TIME_FORMAT.format(showing.timestamp) + ' Uhr · Nicht vollständig';
   } else if (liveSettings) {
     message.textContent = 'Herren, Frauen und U19 (ab Landesliga) · Liga- und Pokalspiele auf Knopfdruck.';
@@ -271,7 +304,7 @@ function render() {
       panel.append(element('p', 'gh-next-caption', foundLive ? 'Keine Spiele in den geprüften Spielplänen gefunden. Weitere Spiele sind möglich.' : 'Keine kommenden Spiele in dieser Stichprobe. Das bedeutet nicht, dass hier keine Spiele stattfinden.'));
     } else {
       const list = element('ul', 'gh-next-list');
-      for (const match of matches) {
+      for (const match of matches.slice(0, SHOWN)) {
         const row = element('li', 'gh-next-row');
         const date = element('div', 'gh-next-date');
         date.append(element('strong', '', DATE_FORMAT.format(match.time)),
@@ -292,8 +325,8 @@ function render() {
   if (foundLive?.warnings.length) panel.append(element('p','gh-next-caption',foundLive.warnings.join(' · ')));
   if (foundLive?.coverage?.ambiguous) panel.append(element('p','gh-next-caption','Einzelne Spielstätten konnten nicht eindeutig zugeordnet werden.'));
   const controls = element('div', 'gh-next-controls');
-  if (liveSettings && !foundLive && !liveRequest) {
-    const retry = element('button','gh-next-clear',liveNotice ? 'Erneut prüfen' : 'Live suchen');
+  if (liveSettings && !cachedLive(ground.id) && !liveRequest) {
+    const retry = element('button','gh-next-clear',liveNotice ? 'Erneut prüfen' : foundLive ? 'Aktualisieren' : 'Live suchen');
     retry.type = 'button'; retry.addEventListener('click',requestLive); controls.append(retry);
   }
   if (liveError) {
@@ -352,7 +385,7 @@ export function renderGroundMatches(container, ground) {
 // Forget an imported report if authentication changes or the user signs out.
 export function resetGroundMatches() {
   current?.container.replaceChildren();
-  stopLive(); liveCache.clear(); liveError = ''; liveNotice = '';
+  stopLive(); liveCache.clear(); stored.clear(); storeWriter = null; liveError = ''; liveNotice = '';
   importVersion++;
   report = null;
   expanded = false;

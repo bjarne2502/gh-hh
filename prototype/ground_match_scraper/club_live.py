@@ -24,6 +24,7 @@ from ground_matches import (
 MAX_CLUB_PAGES = 4
 PAGE_SIZE = 50
 MAX_RESULTS = 10
+MAX_RETURNED = 25
 HORIZON_DAYS = 63
 DEADLINE_SECONDS = 45
 MAX_TEAMS = 40
@@ -585,7 +586,7 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
         warn("Widersprüchliche Spielansetzungen zur Prüfung zurückgestellt","match_conflict")
     return {
         "schema_version":1,"checked_at":now.isoformat(),"complete":False,"mode":"live",
-        "scope":"club-and-cup" if cups_enabled else "club","grounds":{gid:selected[:MAX_RESULTS]},"warnings":list(dict.fromkeys(warnings)),
+        "scope":"club-and-cup" if cups_enabled else "club","grounds":{gid:selected[:MAX_RETURNED]},"warnings":list(dict.fromkeys(warnings)),
         "diagnostics":diagnostics,
         "coverage":{"clubs_configured":len(urls),"clubs_searched":clubs_searched,"club_searches":searches,
                     "pages":pages,"cup_pages":cup_pages,"cup_details":cup_details,"cup_date_to":cup_date_to,"fixtures":len(unique),"missing_venues":missing_venues,

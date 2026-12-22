@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#ffffff">
 <script>try{const t=localStorage.getItem('ghTheme')||'light',d=t==='dark'||(t==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.dataset.theme='dark'}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="prototype/ground_match_scraper/ground-match-preview.css?v=search-log-1">
+<link rel="stylesheet" href="prototype/ground_match_scraper/ground-match-preview.css?v=store-1">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon-64.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -223,6 +223,7 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 </div>
 
 <main>
+  <div id="overview" hidden></div>
   <div id="list"></div>
   <p id="adm" hidden><label class="btn ghost" style="display:block;text-align:center;cursor:pointer">Daten aktualisieren (JSON hochladen)<input type="file" id="fUp" accept=".json,application/json" hidden></label><label class="btn ghost" style="display:block;text-align:center;cursor:pointer;margin-top:6px">Spiele importieren (Futbology-JSON)<input type="file" id="fImp" accept=".json,application/json" hidden></label><span class="msg" id="aMsg"></span></p>
 </main>
@@ -242,7 +243,8 @@ pre{background:#10171c;color:#e6ebee;border-radius:10px;padding:12px;font-size:1
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script type="module">
-import { renderGroundMatches, resetGroundMatches, configureLiveLookup, configureSearchLog } from "./prototype/ground_match_scraper/ground-match-preview.js?v=limit-1";
+import { renderGroundMatches, resetGroundMatches, configureLiveLookup, configureSearchLog, configureMatchStore, setStoredMatches, savedMatches } from "./prototype/ground_match_scraper/ground-match-preview.js?v=store-1";
+import { renderOverview } from "./prototype/ground_match_scraper/match-overview.js?v=store-1";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA50K0303f4EMcJXRtAq0B_DQW_CZ_VhU4",
   authDomain: "hamburg-abhaken.firebaseapp.com",
@@ -608,8 +610,11 @@ function applyFilters(redraw=true){
   $('#resN').textContent=`${shown} von ${S.length} Grounds angezeigt`;
   $('#resZ').hidden=!shown||shown===S.length;
   $('#resR').hidden=!(n||F.st!=='all'||F.q);
-  limit=60;if(redraw){drawMarkers();restyle()}renderList();
+  limit=60;if(redraw){drawMarkers();restyle()}renderList();showOverview();
 }
+function goTo(id){open(id);const s=S.find(x=>x.id===id);map.setView(s.ll,16);$('#map').scrollIntoView({behavior:'smooth'})}
+function showOverview(){renderOverview($('#overview'),{saved:savedMatches(),visited:id=>!!visits[id],open:goTo,
+  ground:id=>{const s=S.find(x=>x.id===id);return s&&passes(s)?s:null}})}
 $('#fBtn').onclick=()=>{$('#fp').hidden=!$('#fp').hidden;applyFilters(false)};
 $('#stSeg').onclick=e=>{const b=e.target.closest('[data-s]');if(b){F.st=b.dataset.s;applyFilters();fitIso()}};
 let _qt;$('#q').addEventListener('input',e=>{F.q=e.target.value.trim().toLowerCase();applyFilters();clearTimeout(_qt);_qt=setTimeout(fitIso,350)});
@@ -636,8 +641,7 @@ function renderList(){
     if(L_.length>limit)h+=`<button class="more" id="more">Weitere ${L_.length-limit} anzeigen</button>`}
   $('#list').innerHTML=h;
   $('#more')?.addEventListener('click',()=>{limit+=100;renderList()});
-  $('#list').querySelectorAll('.item').forEach(el=>el.onclick=e=>{const id=el.dataset.id;
-    open(id);const s=S.find(x=>x.id===id);map.setView(s.ll,16);$('#map').scrollIntoView({behavior:'smooth'})});
+  $('#list').querySelectorAll('.item').forEach(el=>el.onclick=()=>goTo(el.dataset.id));
 }
 function refresh(){
   const nG=S.filter(s=>visits[s.id]).length,all=new Set(S.map(s=>s.st)),nS=new Set(S.filter(s=>visits[s.id]).map(s=>s.st)).size;
@@ -682,8 +686,25 @@ try{
     };
     removeVisit=async id=>{const c={...visits};delete c[id];visits=c;refresh();
       try{await updateDoc(ref,{['v.'+id]:deleteField(),upd:serverTimestamp()})}catch(e){setSync('Speichern fehlgeschlagen ('+e.code+')')}};
+    let savedRaw={},first=true;
+    // Saved fixtures share the visits document: drop old lookups and keep them well below its size limit.
+    configureMatchStore(async(id,val)=>{
+      const all={...savedRaw,[id]:val},upd={['m.'+id]:val};
+      const drop=k=>{delete all[k];upd['m.'+k]=deleteField()};
+      Object.keys(all).forEach(k=>{if(k!==id&&Date.now()-all[k].t>30*864e5)drop(k)});
+      const old=Object.keys(all).filter(k=>k!==id).sort((a,b)=>all[a].t-all[b].t);
+      while(old.length&&JSON.stringify(all).length>300000)drop(old.shift());
+      savedRaw=all;showOverview();
+      try{await updateDoc(ref,upd)}
+      catch(e){if(e.code==='not-found')await setDoc(ref,{m:{[id]:val}},{merge:true});else setSync('Spiele nicht gespeichert ('+e.code+')')}
+    });
     await loadData(u);
-    unsub=onSnapshot(ref,{includeMetadataChanges:true},snap=>{visits=(snap.exists()&&snap.data().v)||{};refresh();setSync(snap.metadata.fromCache?'Offline – wird später synchronisiert':'Synchronisiert')},
+    unsub=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
+      const data=snap.data()||{},v=data.v||{},m=data.m||{};
+      // Only redraw on real changes: a redraw resets an open game form.
+      if(JSON.stringify(m)!==JSON.stringify(savedRaw)){savedRaw=m;setStoredMatches(m);showOverview()}
+      if(first||JSON.stringify(v)!==JSON.stringify(visits)){first=false;visits=v;refresh()}
+      setSync(snap.metadata.fromCache?'Offline – wird später synchronisiert':'Synchronisiert')},
       e=>setSync('Fortschritt nicht lesbar ('+e.code+')'));
   });
 
