@@ -132,7 +132,7 @@ function batchBox(chosen, saved, run, stop, again, now) {
       const r = await run(next, (i, g) => { job = {i, total: next.length, name: g.n}; again(); });
       job = null;
       outcome = [r.error || (r.stopped ? 'Gestoppt.' : 'Fertig.'), `${grounds(r.done)} abgerufen`,
-        r.noClub ? `${r.noClub} ohne Verein` : '', r.failed ? `${r.failed} fehlgeschlagen` : ''].filter(Boolean).join(' · ').replace('. ·', '.');
+        r.noClub ? `${r.noClub} ohne aktiven Verein` : '', r.failed ? `${r.failed} fehlgeschlagen` : ''].filter(Boolean).join(' · ').replace('. ·', '.');
       again();
     };
     box.append(start);

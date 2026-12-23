@@ -172,6 +172,9 @@ def discover_teams(club_html: bytes) -> list[str]:
     d = html.fromstring(club_html)
     roster = d.xpath('//div[contains(concat(" ",normalize-space(@class)," ")," items ")]//h4/a[contains(@href,"/mannschaft/")]')
     if not roster:
+        # The club page itself counts "0 Teams": no team registered this season.
+        if re.search(r"(?<![\d.])0\s*Teams\b", clean(d.text_content())):
+            return []
         raise LookupError("Mannschaftsliste nicht erkannt")
     result = []
     for a in roster:
