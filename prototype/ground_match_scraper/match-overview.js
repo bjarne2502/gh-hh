@@ -147,7 +147,8 @@ export function renderOverview(container, options) {
 function links(m) {
   const box = el('div', 'gh-over-links');
   for (const [label, url] of [['fussball.de ↗', m.url],
-    ['Google Maps ↗', m.g.ll && `https://www.google.com/maps/search/?api=1&query=${m.g.ll[0]},${m.g.ll[1]}`]]) {
+    ['Google Maps ↗', m.g.ll && `https://www.google.com/maps/search/?api=1&query=${m.g.ll[0]},${m.g.ll[1]}`],
+    ['Europlan ↗', /^https?:\/\//.test(m.g.url || '') && m.g.url]]) {
     if (!url) continue;
     const a = el('a', 'gh-next-link', label);
     a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
