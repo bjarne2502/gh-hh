@@ -72,12 +72,34 @@ def decode_match_config(value):
         raise ValueError("Invalid compressed match configuration") from None
 
 
+def load_match_config(value, fix=None):
+    """Repair known transfer damage only if the value itself is unreadable.
+
+    fix: "start-end:text;start-end:text" with positions in the stored value.
+    A repaired value must still pass the zlib checksum; an intact new value
+    never uses the fix.
+    """
+    try:
+        return decode_match_config(value)
+    except ValueError:
+        if not fix:
+            raise
+    edits = []
+    for part in fix.strip().split(";"):
+        span, replacement = part.split(":", 1)
+        start, end = map(int, span.split("-"))
+        edits.append((start, end, replacement))
+    for start, end, replacement in sorted(edits, reverse=True):
+        value = value[:start] + replacement + value[end:]
+    return decode_match_config(value)
+
+
 def settings(require_live=True, gid=None):
     # Fail closed. A verified account and appropriate permission for the
     # source are both prerequisites; no public proxy or automatic crawler.
     if require_live and not live_allowed(gid):
         return None
-    raw = decode_match_config(os.environ["GH_MATCH_CONFIG"])
+    raw = load_match_config(os.environ["GH_MATCH_CONFIG"], os.environ.get("GH_MATCH_CONFIG_FIX"))
     validate_config(raw)
     origin = os.environ.get("GH_FRONTEND_ORIGIN","https://bjarne2502.github.io")
     if origin not in ("https://bjarne2502.github.io","http://localhost:8000","http://127.0.0.1:8000"):
