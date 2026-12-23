@@ -174,7 +174,8 @@ class handler(BaseHTTPRequestHandler):
             # Length and fingerprint only: enough to spot a damaged paste.
             value=os.environ.get("GH_MATCH_CONFIG","")
             print("config rejected:",type(err).__name__,str(err)[:80] if isinstance(err,ValueError) else "",
-                  "length",len(value),"sha256",hashlib.sha256(value.encode()).hexdigest()[:12],flush=True)
+                  "length",len(value),"sha256",hashlib.sha256(value.encode()).hexdigest()[:12],
+                  "parts"," ".join(hashlib.sha256(value[i:i+200].encode()).hexdigest()[:8] for i in range(0,len(value),200)),flush=True)
             return None
 
     def _query(self):
