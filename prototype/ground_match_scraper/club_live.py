@@ -37,6 +37,10 @@ DETAIL_PATH = re.compile(r"/spiel/[^/]+/-/spiel/[A-Za-z0-9]{10,40}")
 API_HOST = "https://www.fussball.de"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9]{10,40}$")
 GROUND_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+# Old public club pages without teams -> page that carries the current teams.
+MOVED_CLUBS = {
+    "00NSUALRNO000000VTVG0001VV4PSBJF": "agagbhh-hamburg/-/id/02Q59SUVTC000000VS5489B8VSMHOE6K",
+}
 VERIFIED_CLUB_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/-/id/[A-Za-z0-9]{10,40}")
 
 
@@ -418,6 +422,9 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
             continue
         url = API_HOST + "/verein/" + verified[label]
         cid = club_id(url)
+        if cid in MOVED_CLUBS:
+            url = API_HOST + "/verein/" + MOVED_CLUBS[cid]
+            cid = club_id(url)
         if cid not in seen_ids:
             seen_ids.add(cid)
             urls.append(url)
