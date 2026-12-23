@@ -36,3 +36,6 @@
 .gh-batch-bar{width:100%;height:8px;accent-color:var(--ok)}
 .gh-over-links{display:flex;flex-wrap:wrap;gap:4px 18px}
 .gh-over-links a{padding:7px 0}
+.gh-over-idle{margin:16px 0 6px}
+.gh-over-idle summary{cursor:pointer;font-weight:600;font-size:14px;padding:8px 0}
+.gh-over-idle .gh-over-ground{display:block}

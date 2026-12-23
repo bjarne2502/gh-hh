@@ -7,8 +7,13 @@ const TIME = new Intl.DateTimeFormat('de-DE', {timeZone: TZ, hour: '2-digit', mi
 const RANGES = [['we', 'Dieses Wochenende'], ['next', 'Nächstes Wochenende'], ['30', '30 Tage'], ['all', 'Alle']];
 let range = 'we';
 let expanded = false;
+let perGround = true;          // only the next match of each ground
+let showIdle = false;
+try { perGround = localStorage.getItem('gh_per_ground') !== '0'; } catch {}
 const PER_RUN = 40;            // grounds per button press
 const FRESH_MS = 24 * 36e5;    // looked up within a day: not requested again
+// Empty lookups before this moment only covered nine weeks: worth repeating.
+const SEASON_SINCE = Date.parse('2026-12-23T13:00:00Z');
 let job = null;                // running batch {i, total, name}
 let outcome = '';
 
@@ -54,7 +59,11 @@ export function renderOverview(container, options) {
   }
   const all = [...rows.values()].sort((a, b) => a.time - b.time);
   const [from, to] = rangeDays(range, now);
-  const shown = all.filter(m => m.day >= from && m.day <= to);
+  const inRange = all.filter(m => m.day >= from && m.day <= to);
+  const count = new Map();
+  for (const m of inRange) count.set(m.g.id, (count.get(m.g.id) || 0) + 1);
+  const listed = new Set();
+  const shown = !perGround ? inRange : inRange.filter(m => !listed.has(m.g.id) && listed.add(m.g.id));
 
   const toggle = el('button', 'gh-next-toggle', 'Nächste Spiele der angezeigten Grounds');
   toggle.type = 'button';
@@ -73,6 +82,19 @@ export function renderOverview(container, options) {
     tabs.append(b);
   }
   panel.append(tabs);
+  const modes = el('div', 'tabs');
+  for (const [value, label] of [[true, 'Nur nächstes Spiel je Ground'], [false, 'Alle Spiele']]) {
+    const b = el('button', value === perGround ? 'on' : '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(value === perGround));
+    b.onclick = () => {
+      perGround = value;
+      try { localStorage.setItem('gh_per_ground', value ? '1' : '0'); } catch {}
+      again();
+    };
+    modes.append(b);
+  }
+  panel.append(modes);
   if (!shown.length) {
     const later = all.find(m => m.day > to);
     panel.append(el('p', 'gh-next-caption', 'Keine gespeicherten Spiele in diesem Zeitraum.'
@@ -96,8 +118,25 @@ export function renderOverview(container, options) {
     place.onclick = () => open(m.g.id);
     info.append(el('strong', '', m.home + ' – ' + m.away),
       el('small', 'gh-next-caption', [m.category, m.competition].filter(Boolean).join(' · ')), place, links(m));
+    const more = count.get(m.g.id) - 1;
+    if (perGround && more) info.append(el('small', 'gh-next-caption', more === 1 ? '+ 1 weiteres Spiel hier' : `+ ${more} weitere Spiele hier`));
     row.append(time, info);
     list.append(row);
+  }
+  const busy = new Set(all.map(m => m.g.id));
+  const idle = [...saved.keys()].map(ground).filter(g => g && !busy.has(g.id)).sort((a, b) => a.n.localeCompare(b.n, 'de'));
+  if (idle.length) {
+    const box = el('details', 'gh-over-idle');
+    box.open = showIdle;
+    box.ontoggle = () => { showIdle = box.open; };
+    box.append(el('summary', '', `Ohne gefundenes Spiel (${idle.length})`));
+    for (const g of idle) {
+      const b = el('button', 'gh-over-ground' + (visited(g.id) ? ' done' : ''), (visited(g.id) ? '✓ ' : '') + g.n + ' · ' + g.st);
+      b.type = 'button';
+      b.onclick = () => open(g.id);
+      box.append(b);
+    }
+    panel.append(box);
   }
   panel.append(el('p', 'gh-next-caption', grounds
     ? `Aus ${grounds} ${grounds === 1 ? 'Ground' : 'Grounds'}, die du schon abgefragt hast · ältester Stand ${new Intl.DateTimeFormat('de-DE', {timeZone: TZ, day: 'numeric', month: 'numeric'}).format(oldest)} · Filter gelten auch hier.`
@@ -130,7 +169,8 @@ function batchBox(chosen, saved, run, stop, again, now) {
     box.append(status, bar, halt);
     return box;
   }
-  const due = chosen.filter(g => !(now - saved.get(g.id)?.timestamp < FRESH_MS))
+  const isFresh = s => s && now - s.timestamp < FRESH_MS && (s.matches.length || s.timestamp >= SEASON_SINCE);
+  const due = chosen.filter(g => !isFresh(saved.get(g.id)))
     .sort((a, b) => (saved.get(a.id)?.timestamp || 0) - (saved.get(b.id)?.timestamp || 0) || a.n.localeCompare(b.n, 'de'));
   const next = due.slice(0, PER_RUN), grounds = n => n === 1 ? '1 Ground' : n + ' Grounds';
   if (next.length) {
