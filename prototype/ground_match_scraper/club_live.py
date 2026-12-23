@@ -239,6 +239,11 @@ def parse_page(payload: bytes, now: datetime, teams: list[str], start: str, end:
         fragment = '<div id="id-club-matchplan-table"><table><tbody>' + "".join(
             etree.tostring(x,encoding="unicode",method="html") for x in rows) + '</tbody></table></div>'
         doc = html.fromstring(fragment)
+    if (result.get("final") is True and doc.xpath('//*[@id="id-club-matchplan-table"]')
+            and not doc.xpath('//a[contains(@href,"/spiel/")]')):
+        # Confirmed filters, complete answer, table without fixtures: the club
+        # simply has no games in this period.
+        return [], {}, True
     rows = doc.xpath('//*[@id="id-club-matchplan-table"]//tbody/tr')
     exclusions = {}
     fixtures = parse_plan(fragment.encode("utf-8"), now, exclusions)
