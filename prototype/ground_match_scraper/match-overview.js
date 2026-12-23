@@ -95,7 +95,7 @@ export function renderOverview(container, options) {
     place.type = 'button';
     place.onclick = () => open(m.g.id);
     info.append(el('strong', '', m.home + ' – ' + m.away),
-      el('small', 'gh-next-caption', [m.category, m.competition].filter(Boolean).join(' · ')), place);
+      el('small', 'gh-next-caption', [m.category, m.competition].filter(Boolean).join(' · ')), place, links(m));
     row.append(time, info);
     list.append(row);
   }
@@ -103,6 +103,18 @@ export function renderOverview(container, options) {
     ? `Aus ${grounds} ${grounds === 1 ? 'Ground' : 'Grounds'}, die du schon abgefragt hast · ältester Stand ${new Intl.DateTimeFormat('de-DE', {timeZone: TZ, day: 'numeric', month: 'numeric'}).format(oldest)} · Filter gelten auch hier.`
     : 'Kein abgefragter Ground passt zu den aktuellen Filtern.'));
   container.append(panel);
+}
+
+function links(m) {
+  const box = el('div', 'gh-over-links');
+  for (const [label, url] of [['fussball.de ↗', m.url],
+    ['Google Maps ↗', m.g.ll && `https://www.google.com/maps/search/?api=1&query=${m.g.ll[0]},${m.g.ll[1]}`]]) {
+    if (!url) continue;
+    const a = el('a', 'gh-next-link', label);
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    box.append(a);
+  }
+  return box;
 }
 
 function batchBox(chosen, saved, run, stop, again, now) {

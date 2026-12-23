@@ -34,3 +34,5 @@
 .gh-batch .gh-next-caption{margin:0}
 .gh-batch-start{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .gh-batch-bar{width:100%;height:8px;accent-color:var(--ok)}
+.gh-over-links{display:flex;flex-wrap:wrap;gap:4px 18px}
+.gh-over-links a{padding:7px 0}
