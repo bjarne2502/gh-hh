@@ -1,5 +1,5 @@
-// "Nächste Spiele" across all grounds. Reads only already saved lookups and
-// never requests anything itself.
+// "Nächste Spiele" across all grounds that pass the filters: shows saved
+// lookups and can, on a button press, look up the filtered grounds in a row.
 const TZ = 'Europe/Berlin';
 const DAY = new Intl.DateTimeFormat('en-CA', {timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit'});
 const HEAD = new Intl.DateTimeFormat('de-DE', {timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
@@ -7,6 +7,10 @@ const TIME = new Intl.DateTimeFormat('de-DE', {timeZone: TZ, hour: '2-digit', mi
 const RANGES = [['we', 'Dieses Wochenende'], ['next', 'Nächstes Wochenende'], ['30', '30 Tage'], ['all', 'Alle']];
 let range = 'we';
 let expanded = false;
+const PER_RUN = 40;            // grounds per button press
+const FRESH_MS = 24 * 36e5;    // looked up within a day: not requested again
+let job = null;                // running batch {i, total, name}
+let outcome = '';
 
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
@@ -29,12 +33,15 @@ function el(tag, cls, text) {
 
 // saved: Map ground ID -> {timestamp, matches}; ground(id) returns the ground
 // if it passes the current filters; visited(id) marks grounds already done.
-export function renderOverview(container, {saved, ground, visited, open}) {
+// all(): grounds that pass the filters; run/stop: batch lookup.
+export function renderOverview(container, options) {
+  const {saved, ground, visited, open, all: selection, run, stop} = options;
   if (!container) return;
   container.replaceChildren();
-  container.hidden = !saved.size;
-  if (!saved.size) return;
-  const again = () => renderOverview(container, {saved, ground, visited, open});
+  const chosen = selection();
+  container.hidden = !saved.size && !chosen.length;
+  if (container.hidden) return;
+  const again = () => renderOverview(container, options);
   const now = Date.now();
   const rows = new Map();
   let oldest = Infinity, grounds = 0;
@@ -49,7 +56,7 @@ export function renderOverview(container, {saved, ground, visited, open}) {
   const [from, to] = rangeDays(range, now);
   const shown = all.filter(m => m.day >= from && m.day <= to);
 
-  const toggle = el('button', 'gh-next-toggle', 'Spiele am Wochenende');
+  const toggle = el('button', 'gh-next-toggle', 'Nächste Spiele der angezeigten Grounds');
   toggle.type = 'button';
   toggle.setAttribute('aria-expanded', String(expanded));
   toggle.onclick = () => { expanded = !expanded; again(); };
@@ -57,6 +64,7 @@ export function renderOverview(container, {saved, ground, visited, open}) {
   if (!expanded) return;
 
   const panel = el('section', 'gh-next-panel');
+  panel.append(batchBox(chosen, saved, run, stop, again, now));
   const tabs = el('div', 'tabs');
   for (const [key, label] of RANGES) {
     const b = el('button', key === range ? 'on' : '', label);
@@ -95,4 +103,43 @@ export function renderOverview(container, {saved, ground, visited, open}) {
     ? `Aus ${grounds} ${grounds === 1 ? 'Ground' : 'Grounds'}, die du schon abgefragt hast · ältester Stand ${new Intl.DateTimeFormat('de-DE', {timeZone: TZ, day: 'numeric', month: 'numeric'}).format(oldest)} · Filter gelten auch hier.`
     : 'Kein abgefragter Ground passt zu den aktuellen Filtern.'));
   container.append(panel);
+}
+
+function batchBox(chosen, saved, run, stop, again, now) {
+  const box = el('div', 'gh-batch');
+  if (job) {
+    const status = el('p', 'gh-next-caption', `${job.i + 1} von ${job.total} · ${job.name}`);
+    status.setAttribute('role', 'status');
+    const bar = el('progress', 'gh-batch-bar');
+    bar.max = job.total; bar.value = job.i;
+    const halt = el('button', 'gh-next-clear', 'Stoppen');
+    halt.type = 'button';
+    halt.onclick = stop;
+    box.append(status, bar, halt);
+    return box;
+  }
+  const due = chosen.filter(g => !(now - saved.get(g.id)?.timestamp < FRESH_MS))
+    .sort((a, b) => (saved.get(a.id)?.timestamp || 0) - (saved.get(b.id)?.timestamp || 0) || a.n.localeCompare(b.n, 'de'));
+  const next = due.slice(0, PER_RUN), grounds = n => n === 1 ? '1 Ground' : n + ' Grounds';
+  if (next.length) {
+    const start = el('button', 'gh-next-clear gh-batch-start', next.length < due.length
+      ? `Spiele für ${next.length} von ${due.length} Grounds abrufen` : `Spiele für ${grounds(next.length)} abrufen`);
+    start.type = 'button';
+    start.onclick = async () => {
+      range = 'all'; outcome = '';
+      job = {i: 0, total: next.length, name: next[0].n};
+      again();
+      const r = await run(next, (i, g) => { job = {i, total: next.length, name: g.n}; again(); });
+      job = null;
+      outcome = [r.error || (r.stopped ? 'Gestoppt.' : 'Fertig.'), `${grounds(r.done)} abgerufen`,
+        r.noClub ? `${r.noClub} ohne Verein` : '', r.failed ? `${r.failed} fehlgeschlagen` : ''].filter(Boolean).join(' · ').replace('. ·', '.');
+      again();
+    };
+    box.append(start);
+  }
+  const fresh = chosen.length - due.length;
+  const hints = [outcome, fresh ? `${grounds(fresh)} in den letzten 24 Stunden abgefragt` : '',
+    next.length ? 'Auswahl über Suche und Filter ändern' : ''].filter(Boolean);
+  if (hints.length) box.append(el('p', 'gh-next-caption', hints.join(' · ')));
+  return box;
 }

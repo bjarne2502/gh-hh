@@ -249,6 +249,82 @@ async function requestLive() {
   }
 }
 
+/* ---- Several grounds in a row (always started by hand, one after another) ---- */
+let batchRun = null;
+const pause = (ms, signal) => new Promise(done => {
+  const t = setTimeout(done, ms);
+  signal.addEventListener('abort', () => { clearTimeout(t); done(); }, {once: true});
+});
+
+export function stopBatch() { batchRun?.abort(); batchRun = null; }
+
+// grounds: [{id, n}]; onProgress(i, ground) before each lookup.
+// Resolves to {done, noClub, failed, error, stopped}.
+export async function runBatch(grounds, onProgress) {
+  stopBatch();
+  const run = batchRun = new AbortController(), {signal} = run;
+  const result = {done: 0, noClub: 0, failed: 0, error: '', stopped: false};
+  let lock = null, inRow = 0;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+  try {
+    for (let i = 0; i < grounds.length && !signal.aborted; i++) {
+      const ground = grounds[i];
+      onProgress(i, ground);
+      const request = {id: ground.id, groundName: ground.n || ground.id, started: Date.now(), stage: 'lookup', httpStatus: null, logged: false};
+      try {
+        let response;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const token = await liveSettings?.tokenProvider();
+          if (!token) throw Object.assign(new Error('Bitte zuerst anmelden.'), {fatal: true});
+          if (signal.aborted) break;
+          const url = new URL(liveSettings.endpoint);
+          url.searchParams.set('ground', ground.id);
+          url.searchParams.set('quick', '1');
+          response = await fetch(url.href, {headers: {Authorization: 'Bearer ' + token},
+            signal: AbortSignal.any([signal, AbortSignal.timeout(58000)]), cache: 'no-store', credentials: 'omit', redirect: 'error'});
+          if (response.status !== 429) break;
+          await pause(6000, signal);
+        }
+        if (signal.aborted) break;
+        request.httpStatus = response.status;
+        if (!response.ok) throw Object.assign(new Error('Der Spielplandienst antwortet nicht (' + response.status + ').'),
+          {fatal: [401, 403, 503].includes(response.status)});
+        request.stage = 'response';
+        const next = parseReport(await response.json());
+        if (next.mode !== 'live' || !next.grounds.has(ground.id)) throw new Error('Unerwartete Antwort des Spielplandienstes.');
+        if (signal.aborted) break;
+        const found = upcomingMatches(next, ground.id), pages = next.coverage?.pages > 0;
+        // No club here, or its clubs have no men's, women's or U19 team: an answer, not a failure.
+        const noClub = !pages && next.coverage?.clubs_searched === 0 && next.logWarnings.every(w =>
+          /^(Keine relevanten Mannschaften|Keine Vereinszuordnung|Für diesen Ground sind keine)/.test(w));
+        if (pages || noClub) { saveLookup(ground.id, next, found); inRow = 0; result[pages ? 'done' : 'noClub']++; }
+        else { result.failed++; inRow++; }
+        finishLog(request, {status: pages ? (next.logWarnings.length ? 'Hinweise' : found.length ? 'Treffer' : 'Keine Treffer') : noClub ? 'Keine Treffer' : 'Fehler',
+          warnings: next.logWarnings, diagnostics: next.diagnostics, coverage: next.coverage, games: found.length, cached: next.cached});
+        // A refusal by the source ends the whole run.
+        if (next.warnings.some(w => w.startsWith('Quellzugriff nicht möglich'))) {
+          result.error = 'fussball.de hat die Abfrage abgelehnt. Bitte später erneut versuchen.';
+          break;
+        }
+        if (current?.ground.id === ground.id) render();
+      } catch (e) {
+        if (signal.aborted) break;
+        result.failed++; inRow++;
+        const message = e.name === 'TimeoutError' ? 'Zeitlimit erreicht.' : e instanceof TypeError ? 'Keine Verbindung zum Spielplandienst.' : String(e.message || e).slice(0, 200);
+        finishLog(request, {status: 'Fehler', warnings: [message]});
+        if (e.fatal) { result.error = message; break; }
+        if (inRow >= 3) result.error = message;
+      }
+      if (inRow >= 3) { result.error ||= 'Mehrere Abfragen hintereinander sind fehlgeschlagen.'; break; }
+    }
+  } finally {
+    result.stopped = signal.aborted;
+    if (batchRun === run) batchRun = null;
+    try { await lock?.release(); } catch {}
+  }
+  return result;
+}
+
 function element(tag, className, value) {
   const el = document.createElement(tag);
   if (className) el.className = className;
@@ -385,7 +461,7 @@ export function renderGroundMatches(container, ground) {
 // Forget an imported report if authentication changes or the user signs out.
 export function resetGroundMatches() {
   current?.container.replaceChildren();
-  stopLive(); liveCache.clear(); stored.clear(); storeWriter = null; liveError = ''; liveNotice = '';
+  stopLive(); stopBatch(); liveCache.clear(); stored.clear(); storeWriter = null; liveError = ''; liveNotice = '';
   importVersion++;
   report = null;
   expanded = false;

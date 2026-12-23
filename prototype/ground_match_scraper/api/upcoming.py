@@ -132,17 +132,17 @@ def authorize(header, key, uids, opener=None):
         return False
 
 
-def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False):
+def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False, quick=False):
     global _last_fetch,_inflight
     now = time.monotonic()
-    key=(gid,"test",os.environ.get("GH_PRIVATE_TEST_UNTIL")) if private_test else (gid,"live")
+    key=(gid,"test",os.environ.get("GH_PRIVATE_TEST_UNTIL")) if private_test else (gid,"quick" if quick else "live")
     with _lock:
         item = _cache.get(key)
         if item and now-item[0] < CACHE_SECONDS:
             return 200,{**item[1],"cached":True}
         if private_test and key in _test_attempts:
             return 429,{"error":"Der private Einzeltest wurde bereits ausgeführt."}
-        if _inflight or now-_last_fetch < 5:
+        if _inflight or now-_last_fetch < (0 if quick else 5):
             return 429,{"error":"Bitte kurz warten und erneut versuchen."}
         _inflight = True
         _last_fetch = now
@@ -155,6 +155,10 @@ def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False):
             # Only the first confirmed club, at most four plan pages.
             # Keep all grounds for exact pitch disambiguation.
             config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}, "club_candidates":{}, "verified_club_paths":{}, "cup_calendar_enabled":False}
+        if quick:
+            # Several grounds in a row: the clubs' own schedules only. Home cup
+            # games are part of them; just neutral venues need the calendar.
+            config={**config,"cup_calendar_enabled":False}
         result = lookup_ground(gid,config,reader_factory().get)
         for d in result.get("diagnostics",[])[:8]:
             # Public club pages and generic reasons only.
@@ -209,9 +213,11 @@ class handler(BaseHTTPRequestHandler):
         if len(params["ground"])!=1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",gid):
             raise ValueError("Invalid ground")
         if set(params)=={"ground"}:
-            return gid,False
+            return gid,""
         if set(params)=={"ground","check"} and params["check"]==["1"]:
-            return gid,True
+            return gid,"check"
+        if set(params)=={"ground","quick"} and params["quick"]==["1"]:
+            return gid,"quick"
         raise ValueError("Invalid query")
 
     def do_OPTIONS(self):
@@ -238,12 +244,12 @@ class handler(BaseHTTPRequestHandler):
         config,origin,uids,key=s
         if self.headers.get("Origin") != origin:
             return self._reply(403,{"error":"Nicht zugelassener Ursprung."})
-        if not check and not live_allowed(gid):
+        if check!="check" and not live_allowed(gid):
             return self._reply(503,{"error":"Live-Suche noch nicht eingerichtet oder Testzeit abgelaufen."},origin)
         # Origin is a browser protection, not authentication.
         if not authorize(self.headers.get("Authorization"),key,uids):
             return self._reply(401,{"error":"Anmeldung erforderlich oder Konto nicht freigegeben."},origin)
-        if check:
+        if check=="check":
             # Explicit, authenticated preflight: does not call the match-data
             # source, expose account identifiers or return private ground data.
             return self._reply(200,{"schema_version":1,"mode":"connection-check",
@@ -253,7 +259,7 @@ class handler(BaseHTTPRequestHandler):
             return self._reply(404,{"error":"Dieser Ground ist nicht Teil der aktiven Ground-Datei."},origin)
         try:
             status,body=fetch_or_cache(gid,config,private_test=(
-                os.environ.get("GH_LIVE_ENABLED")!="1"))
+                os.environ.get("GH_LIVE_ENABLED")!="1"),quick=check=="quick")
             return self._reply(status,body,origin)
         except Exception:
             # Do not log account tokens, environment variables, or private data.

@@ -350,10 +350,17 @@ def parse_cup_calendar(source, postal, start, end, now):
     return sorted(found.values(),key=lambda x:x["kickoff"]), excluded
 
 
+# Shared by all lookups of a warm instance: several grounds of one club need its
+# pages only once, and the pause between source requests holds across lookups.
+PAGE_CACHE_SECONDS = 30 * 60
+MAX_CACHED_PAGES = 120
+_pages = {}
+_pace = {"last": 0.0}
+
+
 class ClubFetcher:
     def __init__(self):
         self.end = time.monotonic() + DEADLINE_SECONDS
-        self.last = 0.0
         self.opener = build_opener(NoRedirect())
 
     def get(self, url: str) -> bytes:
@@ -365,7 +372,10 @@ class ClubFetcher:
              (not parsed.query and not parsed.fragment and
               (CALENDAR_PATH.fullmatch(parsed.path) or DETAIL_PATH.fullmatch(parsed.path))))):
             raise ValueError("Nicht zugelassene Quelladresse")
-        delay = max(0, 1.5 - (time.monotonic() - self.last))
+        cached = _pages.get(url)
+        if cached and time.monotonic() - cached[0] < PAGE_CACHE_SECONDS:
+            return cached[1]
+        delay = max(0, 1.5 - (time.monotonic() - _pace["last"]))
         if time.monotonic() + delay + 1 >= self.end:
             raise StopLookup("Zeitlimit erreicht")
         time.sleep(delay)
@@ -378,6 +388,9 @@ class ClubFetcher:
                 data = response.read(2_000_001)
             if len(data) > 2_000_000:
                 raise StopLookup("Antwortgrößenlimit erreicht")
+            _pages[url] = (time.monotonic(), data)
+            while len(_pages) > MAX_CACHED_PAGES:
+                del _pages[min(_pages, key=lambda k: _pages[k][0])]
             return data
         except HTTPError as err:
             if err.code in (401,403,429) or 300 <= err.code < 400:
@@ -386,7 +399,7 @@ class ClubFetcher:
         except OSError as err:
             raise StopLookup("Quellabfrage fehlgeschlagen") from err
         finally:
-            self.last = time.monotonic()
+            _pace["last"] = time.monotonic()
 
 
 def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -> dict:
