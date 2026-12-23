@@ -41,6 +41,8 @@ GROUND_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MOVED_CLUBS = {
     "00NSUALRNO000000VTVG0001VV4PSBJF": "agagbhh-hamburg/-/id/02Q59SUVTC000000VS5489B8VSMHOE6K",
 }
+# Clubs that no longer exist (confirmed by the owner, December 2026): not searched.
+RETIRED_CLUBS = {"Inter Eidelstedt 2010", "Egypt Sport Club 2020 Hamburg"}
 VERIFIED_CLUB_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/-/id/[A-Za-z0-9]{10,40}")
 
 
@@ -417,7 +419,7 @@ def lookup_ground(gid: str, config: dict, reader, now: datetime | None = None) -
     # In a winter break or after a venue change the answer can be incomplete.
     # Return the best confirmed partial result, never claim there are no games.
     urls = list(mappings.get(gid, []))
-    labels = config.get("club_candidates", {}).get(gid, [])
+    labels = [x for x in config.get("club_candidates", {}).get(gid, []) if x not in RETIRED_CLUBS]
     verified = config.get("verified_club_paths", {})
     unresolved = []
     seen_ids = {club_id(url) for url in urls}
