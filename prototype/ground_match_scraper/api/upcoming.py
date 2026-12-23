@@ -156,6 +156,9 @@ def fetch_or_cache(gid, config, reader_factory=ClubFetcher, private_test=False):
             # Keep all grounds for exact pitch disambiguation.
             config={**config,"club_urls":{gid:config["club_urls"][gid][:1]}, "club_candidates":{}, "verified_club_paths":{}, "cup_calendar_enabled":False}
         result = lookup_ground(gid,config,reader_factory().get)
+        for d in result.get("diagnostics",[])[:8]:
+            # Public club pages and generic reasons only.
+            print("lookup",gid,d.get("stage"),d.get("club",""),d.get("reason",""),d.get("message","")[:80],flush=True)
         if private_test:
             result={**result,"scope":"private-test","warnings":[
                 *result.get("warnings",[]),
