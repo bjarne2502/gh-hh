@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -54,10 +55,13 @@ def decode_match_config(value):
     """
     if not isinstance(value, str) or len(value) > MAX_CONFIG_BYTES:
         raise ValueError("Invalid match configuration size")
+    value = value.strip().lstrip("\ufeff")
     if not value.startswith("zlib64:"):
         return json.loads(value)
     try:
-        compressed = base64.b64decode(value[len("zlib64:"):], validate=True)
+        # Copy and paste may add line breaks or spaces; they carry no data and
+        # the zlib checksum still detects any real damage.
+        compressed = base64.b64decode("".join(value[len("zlib64:"):].split()), validate=True)
         decoder = zlib.decompressobj()
         payload = decoder.decompress(compressed, MAX_CONFIG_BYTES + 1)
         if (len(payload) > MAX_CONFIG_BYTES or not decoder.eof or
@@ -166,7 +170,11 @@ class handler(BaseHTTPRequestHandler):
     def _config(self, require_live=True, gid=None):
         try:
             return settings(require_live=require_live,gid=gid)
-        except (ValueError,KeyError,TypeError):
+        except (ValueError,KeyError,TypeError) as err:
+            # Length and fingerprint only: enough to spot a damaged paste.
+            value=os.environ.get("GH_MATCH_CONFIG","")
+            print("config rejected:",type(err).__name__,str(err)[:80] if isinstance(err,ValueError) else "",
+                  "length",len(value),"sha256",hashlib.sha256(value.encode()).hexdigest()[:12],flush=True)
             return None
 
     def _query(self):
